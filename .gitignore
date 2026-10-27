@@ -1,0 +1,19 @@
+# Environnement virtuel
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Pytest
+.pytest_cache/
+
+# Résultats générés (graphes, données de simulation)
+results/
+Results/
+
+# IDE
+.idea/

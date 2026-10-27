@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "n1"
+version = "0.1.0"
+description = "Bras robotique plan à 2 segments rigides et 2 articulations élastiques : dynamique, analyse modale, simulation."
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "matplotlib",
+    "sympy",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["n1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -103,7 +103,7 @@ class ArmParams:
         I_A1, _ = self.composite_link1
         M2, lc2_eff, Ic2_eff = self.composite_link2
         a1= I_A1 + Ic2_eff + M2 * (self.l1**2 + lc2_eff**2)
-        a2 = M2 * self.lc1 * lc2_eff
+        a2 = M2 * self.l1 * lc2_eff
         a3 = Ic2_eff + M2 * lc2_eff**2
         return a1, a2, a3
 

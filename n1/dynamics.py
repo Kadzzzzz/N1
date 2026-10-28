@@ -5,8 +5,8 @@
 * M(q)      : mass matrix
 * C(q, q')  : Coriolis / centrifugal terms
 * G(q)      : Gravity torque
-* K, D      : joint stiffness
-* K, D      : viscous damping between link and locked motor
+* K      : joint stiffness
+* D      : viscous damping between link and locked motor
 * theta(t)  : motor angles
 """
 import numpy as np

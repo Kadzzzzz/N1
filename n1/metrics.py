@@ -5,7 +5,8 @@ TCP metrics (amplitudes, not only frequencies):
 Damping (one definition shared by the linear and the non-linear models):
     with_joint_damping, modal_damping, damped_poles
 Responses by modal superposition:
-    frf_tcp, frf_max_singular_value, hammer_response_linear, modal_coordinates
+    frf_tcp, frf_max_singular_value, hammer_response_linear, modal_coordinates,
+    tcp_displacement, operating_deflection, frf_point
 Mode analysis:
     effective_inertias, participation, mac, mode_table
 Parameter influence:
@@ -19,6 +20,7 @@ import pandas as pd
 
 from n1.params import ArmParams
 from n1.dynamics import tcp_jacobian, tcp_position, mass_matrix
+from n1.kinematics import point_on_link_jacobian
 from n1.statics import motor_angles_for_equilibrium_pose
 from n1.modal import linearized_matrices, modal_analysis, strain_energy_share, tcp_mode_shape
 
@@ -152,6 +154,45 @@ def modal_coordinates(alpha, q_eq, p: ArmParams):
     M0, _ = linearized_matrices(q_eq, p)
     _, phi = modal_analysis(q_eq, p)
     return phi.T @ M0 @ np.asarray(alpha)
+
+
+def tcp_displacement(alpha, q_eq, p: ArmParams):
+    """Linearised TCP displacement of a joint vibration, u = J(q_eq) alpha [m].
+    alpha: (2,), (2, N) or per-mode (n_modes, 2, N) as returned by hammer_response_linear."""
+    J = tcp_jacobian(np.asarray(q_eq, dtype=float), p)
+    return J @ np.asarray(alpha)
+
+
+def operating_deflection(q_eq, p: ArmParams, freq, force, zetas):
+    """Operating deflection shape at one frequency (Ansys 'harmonic response'): steady-state
+    joint vibration alpha(w) [rad, complex] under a harmonic force F e^{iwt} [N] at the TCP,
+        alpha(w) = sum_r phi_r (phi_r^T J^T F) / (w_r^2 - w^2 + 2 i zeta_r w_r w),  w = 2 pi freq
+    (modal superposition, Ewins 2000 eq. 2.75; same denominator as frf_tcp).
+    Physical motion: Re(alpha e^{iwt}). J alpha = frf_tcp(w) F; freq -> 0: J alpha = C F."""
+    q_eq = np.asarray(q_eq, dtype=float)
+    f, phi = modal_analysis(q_eq, p)
+    J = tcp_jacobian(q_eq, p)
+    wr = 2 * np.pi * f
+    w = 2 * np.pi * float(freq)
+    zetas = np.broadcast_to(np.asarray(zetas, dtype=float), wr.shape)
+    eta = (phi.T @ J.T @ np.asarray(force, dtype=float)) / (wr ** 2 - w ** 2 + 2j * zetas * wr * w)
+    return phi @ eta
+
+
+def frf_point(q_eq, p: ArmParams, freqs, zetas, link: int, s):
+    """Receptance from a force at the TCP to the displacement of the point at distance s on
+    link 1 or 2 (probe), by modal superposition:
+        H_s(w) = sum_r (J_s phi_r)(J phi_r)^T / (w_r^2 - w^2 + 2 i zeta_r w_r w)  [m/N] (n_f, 2, 2)
+    J_s = point_on_link_jacobian. link 2, s = l2 gives frf_tcp; H_s(0) = J_s K0^-1 J^T."""
+    q_eq = np.asarray(q_eq, dtype=float)
+    f, phi = modal_analysis(q_eq, p)
+    U = tcp_mode_shape(q_eq, phi, p)
+    Us = point_on_link_jacobian(q_eq, p, link, s) @ phi
+    wr = 2 * np.pi * f
+    w = 2 * np.pi * np.asarray(freqs, dtype=float)[:, None]
+    zetas = np.broadcast_to(np.asarray(zetas, dtype=float), wr.shape)
+    den = wr ** 2 - w ** 2 + 2j * zetas * wr * w                        # (n_f, n_modes)
+    return np.einsum("ir,jr,fr->fij", Us, U, 1.0 / den)
 
 
 # ----------------------------------------------------------------------------- modes

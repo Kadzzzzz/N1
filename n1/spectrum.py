@@ -67,3 +67,19 @@ def response_frequencies(t, q, n_modes=2, pad=8):
     combined = a1 / a1.max() + a2 / a2.max()
     f, _ = peak_frequencies(freqs, combined, n_peaks=n_modes)
     return f
+
+def frf_from_impulse(t, x, impulse, pad=8):
+    """Receptance estimated from the free response x(t) to an impulse of magnitude I [N s]
+    applied at t = 0 (path A FRF, 'measured' FRF of experimental modal analysis):
+        F(w) = I  (Dirac),   H(w) = X(w) / I,   X(w) = int x(t) e^{-iwt} dt ~ dt * FFT(x)
+    No window and no mean removal: x must be the displacement about equilibrium and must have
+    decayed at the end of the record (otherwise leakage). Zero-padding x pad refines the grid.
+    x: (N,) or (k, N) (e.g. TCP x and y: one column of the receptance matrix, for the impulse
+    direction). Returns freqs [Hz] and H [m/N] (complex, last axis = frequency)."""
+    t = np.asarray(t, dtype=float)
+    x = np.asarray(x, dtype=float)
+    dt = t[1] - t[0]
+    N = x.shape[-1]
+    X = np.fft.rfft(x, n=pad * N, axis=-1) * dt
+    freqs = np.fft.rfftfreq(pad * N, d=dt)
+    return freqs, X / float(impulse)

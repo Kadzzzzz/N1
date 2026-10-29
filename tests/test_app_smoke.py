@@ -222,7 +222,7 @@ def test_TS15_drag_tap_probe_freeze():
     assert tcp_position(state.q_array, state.p) == pytest.approx(target, abs=1e-9)
     B = tab.arm.frames["xy0"][40]                             # elbow
     tab._on_tap(Tap(model=tab.arm.fig, x=float(B[0]), y=float(B[1])))
-    assert tab.arm.probe_index is not None and tab.h_probe_pane.visible
+    assert tab.arm.probe_index is not None and tab.h_probe.visible
     assert np.isfinite(tab.hammer_data["probe_x [mm]"]).all()
     tab._on_freeze(None)
     assert tab.cmp_box.visible and tab.cmp.frames is not None

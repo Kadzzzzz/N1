@@ -255,7 +255,7 @@ def _pose_section(state):
 
     def on_state(event):
         syncing[0] = True
-        q1.value, q2.value = (round(float(np.degrees(x)), 6) for x in event.new)
+        q1.value, q2.value = (round(float(np.degrees(x)), 2) for x in event.new)
         syncing[0] = False
     state.param.watch(on_state, "q")
     elbow = pn.widgets.RadioButtonGroup(options=["elbow up", "elbow down"],

@@ -248,7 +248,7 @@ class ArmTab(pn.viewable.Viewer):
             fig.add_layout(cursor)
             self.cursors.append(cursor)
         self.h_probe.visible = False
-        self.h_probe_pane = pn.pane.Bokeh(self.h_probe, visible=False)
+        self.h_probe_pane = pn.pane.Bokeh(self.h_probe)
 
     # ------------------------------------------------------------------ computation
 
@@ -458,7 +458,8 @@ class ArmTab(pn.viewable.Viewer):
                                          "probe_x [mm]": pr[0], "probe_y [mm]": pr[1]})
         self.h_src.data = {"t": t, "x": 1e3 * u[0], "y": 1e3 * u[1], "m1": modes_u[0],
                            "m2": modes_u[1], "px": pr[0], "py": pr[1]}
-        self.h_probe_pane.visible = self.h_probe.visible = self.arm.probe_index is not None
+        # toggle the Bokeh figure only: changing the Panel pane visibility in a live session fails
+        self.h_probe.visible = self.arm.probe_index is not None
         self.nl_src.data = {"t": [], "x": [], "y": []}
         warn = ""
         if self.state.damping_model == "modal":

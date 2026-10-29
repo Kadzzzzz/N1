@@ -13,6 +13,8 @@ from app.style import COLORS
 from app.views.sidebar import sidebar
 from app.views.status import status_bar
 from app.views.arm import arm_tab
+from app.views.configuration import configuration_tab
+from app.views.stiffness_mass import stiffness_mass_tab
 
 pn.extension("tabulator", notifications=True)
 
@@ -20,7 +22,16 @@ pn.extension("tabulator", notifications=True)
 def build(state=None):
     state = state or AppState()
     side, shared = sidebar(state)
-    tabs = pn.Tabs(("Arm & modes", arm_tab(state, shared)), dynamic=True, sizing_mode="stretch_both")
+    views = [("Arm & modes", arm_tab(state, shared)), ("Configuration", configuration_tab(state)),
+             ("Stiffness & mass", stiffness_mass_tab(state))]
+    tabs = pn.Tabs(*views, dynamic=True, sizing_mode="stretch_both")
+
+    def show(event):                     # only the visible tab computes
+        for i, (_, view) in enumerate(views):
+            view.set_active(i == event.new)
+    tabs.param.watch(show, "active")
+    for i, (_, view) in enumerate(views):
+        view.set_active(i == tabs.active)
     template = pn.template.FastListTemplate(
         title="N1 explorer — planar 2-link arm with elastic joints",
         sidebar=[side], main=[status_bar(state), tabs], sidebar_width=380,

@@ -3,16 +3,17 @@ ArmParams is frozen, hence hashable; poses are passed as tuples."""
 from functools import lru_cache
 
 import numpy as np
+import pandas as pd
 
-from n1.modal import modal_analysis, tcp_mode_shape
+from n1.modal import modal_analysis, tcp_mode_shape, strain_energy_share
 from n1.metrics import (modal_damping, static_compliance, compliance_ellipse,
-                        hammer_response_linear, modal_coordinates)
+                        hammer_response_linear, modal_coordinates, tornado, sensitivities)
 from n1.dynamics import tcp_position
 from n1.simulate import free_vibration, hammer_velocity
 from n1.statics import motor_angles_for_equilibrium_pose
 from n1.metrics import mode_table as _mode_table
 from n1.statics import gravity_to_stiffness_ratios
-from n1.sweeps import evaluate
+from n1.sweeps import evaluate, sweep, scale_link_mass
 
 
 def key(q):
@@ -114,3 +115,125 @@ def nonlinear_hammer(p, q, impulse, t_end, fs=1000.0):
     tcp0 = tcp_position(qa, p)
     u = np.array([tcp_position(qq[:, i], p) - tcp0 for i in range(len(t))]).T
     return t, u
+
+
+# ----------------------------------------------------------------------------- sweeps (tabs Configuration, Stiffness & mass)
+
+Q2_STEP_DEG = 5.0                          # as F01
+FJ_Q2_STEP_DEG = 10.0                      # as F04
+MAP_Q1_DEG = np.arange(-60.0, 90.1, 3.0)   # as F09
+MAP_Q2_DEG = np.arange(5.0, 150.1, 3.0)
+K_RATIOS = np.logspace(-1, 1, 41)          # as F05
+K_MAP_EXP = (3.0, 6.0)                     # k slider range, prompt par. 5.2
+LINK_MASS_FACTORS = np.linspace(0.15, 1.0, 35)   # as F10
+
+
+def frequencies_or_nan(p, q):
+    try:
+        return modes(p, key(q))[0]
+    except RuntimeError:
+        return np.full(2, np.nan)
+
+
+def q2_poses(q1, step=Q2_STEP_DEG):
+    return [np.array([q1, np.radians(b)]) for b in np.arange(-150.0, 150.0 + 1e-9, step)]
+
+
+@lru_cache(maxsize=64)
+def q2_sweep(p, q1, step=Q2_STEP_DEG):
+    """sweeps.sweep over q2 in [-150, 150] deg at fixed q1 [rad] (sweeps.py format)."""
+    return sweep(p, q2_poses(q1, step))
+
+
+def payload_family(p):
+    """Payload values of the families and of the f-J graph: 5 values in [0, max(m_P, 1)] (F04)."""
+    return np.linspace(0.0, max(p.m_P, 1.0), 5)
+
+
+@lru_cache(maxsize=16)
+def fj_sweep(p, q1):
+    """f-J graph data (F04): q2 sweep x payloads, sweeps.py format."""
+    return sweep(p, q2_poses(q1, FJ_Q2_STEP_DEG), m_P=list(payload_family(p)))
+
+
+@lru_cache(maxsize=8)
+def workspace_map(p):
+    """f1, f2 over the TCP plane, both elbow branches (F09 grid). Returns a long DataFrame
+    (branch, q1_deg, q2_deg, x, y, f1, f2; NaN if unstable) and, per branch, 2-D arrays
+    X, Y, F1, F2 of shape (n_q1, n_q2) for contouring."""
+    rows, grids = [], {}
+    for sign, branch in ((1, "q2 > 0"), (-1, "q2 < 0")):
+        shape = (len(MAP_Q1_DEG), len(MAP_Q2_DEG))
+        X, Y, F1, F2 = (np.empty(shape) for _ in range(4))
+        for i, a in enumerate(MAP_Q1_DEG):
+            for j, b in enumerate(MAP_Q2_DEG):
+                q = np.radians([a, sign * b])
+                X[i, j], Y[i, j] = tcp_position(q, p)
+                F1[i, j], F2[i, j] = frequencies_or_nan(p, q)
+                rows.append({"branch": branch, "q1_deg": a, "q2_deg": sign * b, "x [m]": X[i, j],
+                             "y [m]": Y[i, j], "f1 [Hz]": F1[i, j], "f2 [Hz]": F2[i, j]})
+        grids[branch] = (X, Y, F1, F2)
+    return pd.DataFrame(rows), grids
+
+
+@lru_cache(maxsize=32)
+def stiffness_scale_curve(p, q):
+    """f1, f2 with both stiffnesses x lambda (F05 a)."""
+    rows = [dict(zip(("f1 [Hz]", "f2 [Hz]"), frequencies_or_nan(p.with_(k1=l * p.k1, k2=l * p.k2), q)),
+                 **{"k_factor [-]": l}) for l in K_RATIOS]
+    return pd.DataFrame(rows)[["k_factor [-]", "f1 [Hz]", "f2 [Hz]"]]
+
+
+@lru_cache(maxsize=32)
+def k2_curve(p, q):
+    """f1, f2 and the shoulder energy share of each mode with k2 alone varied (F05 b)."""
+    rows = []
+    for k2 in p.k2 * K_RATIOS:
+        pk = p.with_(k2=k2)
+        try:
+            f, phi = modes(pk, q)
+            e = strain_energy_share(phi, pk)
+        except RuntimeError:
+            f, e = np.full(2, np.nan), np.full((2, 2), np.nan)
+        rows.append({"k2 [N m/rad]": k2, "f1 [Hz]": f[0], "f2 [Hz]": f[1],
+                     "e11 [-]": e[0, 0], "e12 [-]": e[0, 1]})
+    return pd.DataFrame(rows)
+
+
+@lru_cache(maxsize=8)
+def stiffness_map(p, q, n=40):
+    """f1 over (k1, k2) on a log grid n x n over K_MAP_EXP (F06). Returns k (n,), F1 (n_k2, n_k1)
+    and the long DataFrame."""
+    k = np.logspace(*K_MAP_EXP, n)
+    F = np.array([[frequencies_or_nan(p.with_(k1=a, k2=b), q)[0] for a in k] for b in k])
+    K1, K2 = np.meshgrid(k, k)
+    return k, F, pd.DataFrame({"k1 [N m/rad]": K1.ravel(), "k2 [N m/rad]": K2.ravel(),
+                               "f1 [Hz]": F.ravel()})
+
+
+@lru_cache(maxsize=32)
+def payload_curve(p, q):
+    """f1, f2 vs payload m_P in [0, 2 max(m_P, 1)]."""
+    rows = [dict(zip(("f1 [Hz]", "f2 [Hz]"), frequencies_or_nan(p.with_(m_P=m), q)), **{"m_P [kg]": m})
+            for m in np.linspace(0.0, 2 * max(p.m_P, 1.0), 41)]
+    return pd.DataFrame(rows)[["m_P [kg]", "f1 [Hz]", "f2 [Hz]"]]
+
+
+@lru_cache(maxsize=32)
+def link_mass_curve(p_unscaled, q):
+    """f1, f2 vs link mass factor (scale_link_mass of the unscaled parameters, F10)."""
+    rows = [dict(zip(("f1 [Hz]", "f2 [Hz]"), frequencies_or_nan(scale_link_mass(p_unscaled, l), q)),
+                 **{"link_mass_factor [-]": l}) for l in LINK_MASS_FACTORS]
+    return pd.DataFrame(rows)[["link_mass_factor [-]", "f1 [Hz]", "f2 [Hz]"]]
+
+
+@lru_cache(maxsize=32)
+def tornado_table(p, q, names, spread, mode):
+    return tornado(p, np.array(q), list(names), spread=spread, mode=mode)
+
+
+@lru_cache(maxsize=32)
+def sensitivity_table(p, q, names):
+    s = sensitivities(p, np.array(q), list(names))
+    return pd.DataFrame({"parameter": list(s), "S_f1 [-]": [v[0] for v in s.values()],
+                         "S_f2 [-]": [v[1] for v in s.values()]})

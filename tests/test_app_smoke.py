@@ -239,3 +239,71 @@ def test_TS16_unstable_arm_in_tab():
     tab._tick()
     state.set_field("k1", 1e4)
     assert not tab.message.visible and tab.arm.frames is not None
+
+
+# ----------------------------------------------------------------------------- tabs Configuration, Stiffness & mass
+
+from n1.sweeps import sweep
+from n1.metrics import tornado
+from app.views.configuration import ConfigurationTab
+from app.views.stiffness_mass import StiffnessMassTab, TORNADO_DEFAULT
+
+
+def test_TS17_configuration_tab_values():
+    """ Curves vs q2 = sweeps.sweep (F01 values at q2 = 0 and 90 deg); statistics and
+    workspace map filled; family option; click on a curve sets q2 """
+    state = AppState()
+    tab = ConfigurationTab(state)
+    tab.set_active(True)
+    df = tab.data["f_vs_q2"]
+    ref = sweep(set_A(), [np.radians([0.0, b]) for b in np.arange(-150, 151, 5.0)])
+    assert df["f1"].to_numpy() == pytest.approx(ref["f1"].to_numpy(), rel=1e-12)
+    row90 = df[df.q2_deg.round(6) == 90.0].iloc[0]
+    assert [row90.f1, row90.f2] == pytest.approx([4.6023, 11.6057], rel=1e-4)
+    row0 = df[df.q2_deg.round(6) == 0.0].iloc[0]
+    assert [row0.f1, row0.f2] == pytest.approx([3.389, 38.850], rel=1e-3)
+    assert len(tab.data["workspace_map"]) > 1000 and len(tab.stats.value) == 3
+    assert tab.contours                                         # contour renderers created
+    tab.family.value = "payloads"
+    assert len(tab.fam_src.data["xs"]) == 10
+    tab._on_tap_q2(Tap(model=tab.fig_f, x=45.0, y=5.0))
+    assert np.degrees(state.q[1]) == pytest.approx(45.0)
+
+
+def test_TS18_stiffness_mass_tab_values():
+    """ Tornado = n1.tornado (F11 order), sensitivities table, map, cursors """
+    state = AppState()
+    tab = StiffnessMassTab(state)
+    tab.set_active(True)
+    ref = tornado(set_A(), np.array(Q_REF), TORNADO_DEFAULT, spread=0.2)
+    assert tab.data["tornado"]["parameter"].tolist() == ref["parameter"].tolist()
+    assert tab.data["tornado"]["f_low"].to_numpy() == pytest.approx(ref["f_low"].to_numpy())
+    from app.style import FIELDS
+    assert tab.fig_t.y_range.factors[-1] == FIELDS[ref["parameter"].iloc[0]].label   # largest on top
+    assert len(tab.sens.value) == len(tab.data["sensitivities"]) > 10
+    assert tab.contour is not None and len(tab.data["map_f1_k1_k2"]) == 1600
+    ks = tab.data["f_vs_k_factor"]
+    assert ks["f1 [Hz]"].iloc[20] == pytest.approx(4.6023, rel=1e-4)       # factor 1
+    state.link_mass_factor = 0.8
+    assert tab.cur_lm.location == 0.8
+
+
+def test_TS19_hidden_tabs_do_not_compute():
+    """ A hidden tab only marks itself dirty, and catches up when shown """
+    state = AppState()
+    tab = ConfigurationTab(state)
+    state.set_field("k1", 2e4)
+    assert "f_vs_q2" not in tab.data
+    tab.set_active(True)
+    assert tab.data["f_vs_q2"]["k1"].iloc[0] == 2e4
+
+
+def test_TS20_unstable_in_analysis_tabs():
+    """ Buckling arm: tabs keep working (NaN curves, no exception) """
+    state = AppState()
+    tabs = [ConfigurationTab(state), StiffnessMassTab(state)]
+    for t in tabs:
+        t.set_active(True)
+    state.set_field("k1", 50.0)
+    state.commit()
+    assert "unstable" in tabs[0].note.object

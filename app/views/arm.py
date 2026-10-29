@@ -151,6 +151,8 @@ class ArmTab(pn.viewable.Viewer):
         self._callback = None
         self._dragging = False
         self._moving_handle = False
+        self.active = True
+        self._dirty = False
         self._build_widgets()
         self.arm = ArmFigure("Current configuration", draggable=True)
         self.cmp = ArmFigure("Frozen configuration", size=400)
@@ -287,6 +289,9 @@ class ArmTab(pn.viewable.Viewer):
     def refresh(self, *_, force=False):
         """Redraw everything for the current state. Table and hammer plots are throttled
         while a slider moves (force=True on release / on any other change)."""
+        if not self.active:
+            self._dirty = True
+            return
         s = self.state
         p, q = s.p, compute.key(s.q)
         self.arm.set_reach(p.l1 + p.l2)
@@ -573,6 +578,19 @@ class ArmTab(pn.viewable.Viewer):
         if s.damping_model == "modal":
             self.nl_info.object += (f"<br><span style='color:{COLORS['warn']}'>Modal damping "
                                     "model: part of the gap comes from the different damping.</span>")
+
+    def set_active(self, active):
+        """Called by the page when the tab is shown / hidden: no computation nor animation
+        while hidden."""
+        self.active = active
+        if self._callback is not None:
+            if active and self.play.value:
+                self._callback.start()
+            elif not active:
+                self._callback.stop()
+        if active and self._dirty:
+            self._dirty = False
+            self.refresh(force=True)
 
     # ------------------------------------------------------------------ animation loop
 

@@ -368,3 +368,42 @@ def test_TS23_frozen_map_ellipses():
     assert row["C_max [m/N]"] == pytest.approx(cmax)
     tab.f_max.value = 30.0
     assert tab.freq.end == 30.0 and tab.data["frf_tcp"]["f [Hz]"].iloc[-1] == 30.0
+
+
+# ----------------------------------------------------------------------------- tab Motion
+
+from n1.motion import point_to_point
+from app.views.motion import MotionTab
+
+
+def test_TS24_motion_matches_point_to_point():
+    """ Run = point_to_point (F13 motion q2 30 -> 90 deg in 1 s, band 0.5 mm); replay frames,
+    spectrum, modal split and f along the path filled """
+    state = AppState()
+    tab = MotionTab(state)
+    tab.set_active(True)
+    tab._on_run()
+    r = point_to_point(state.p, np.radians([0, 30]), np.radians([0, 90]), 1.0, t_after=3.0, band=5e-4)
+    assert tab.result.residual == pytest.approx(r.residual, rel=1e-9)
+    assert tab.data["motion_time_history"]["dev_norm [m]"].to_numpy() == pytest.approx(
+        np.linalg.norm(r.deviation, axis=0), abs=1e-12)
+    for name in ("residual_spectrum", "residual_modal", "f_along_motion"):
+        assert len(tab.data[name]) > 10
+    assert tab.arm.frames["n"] > 100
+    tab._tick()
+    assert "T·f1 = 4.602" in tab.results.object
+
+
+def test_TS25_residual_vs_duration_and_invalidation():
+    """ Residual vs T sweep (format of residual_vs_duration); parameter change flagged """
+    state = AppState()
+    tab = MotionTab(state)
+    tab.set_active(True)
+    tab.n_T.value = 3
+    tab._on_sweep(None)
+    df = tab.data["residual_vs_duration"]
+    assert list(df.columns) == ["T [s]", "f1_end [Hz]", "T*f1 [-]", "residual [m]", "settling_time [s]"]
+    assert len(df) == 3
+    tab._on_run()
+    state.set_field("k2", 2e4)
+    assert tab.status.alert_type == "warning"

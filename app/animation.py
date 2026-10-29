@@ -59,3 +59,26 @@ def frames(geom, scale, unit):
             "jx": pts[joints, 0].T, "jy": pts[joints, 1].T,
             "pts_x": pts[:, 0].T, "pts_y": pts[:, 1].T,
             "max": float(mag.max()), "imax": int(imax), "xy0": xy, "n": pts.shape[2]}
+
+
+def moving_frames(p, q_ref, alpha, amplification, n_per_link=N_PER_LINK):
+    """Frames of a motion: rigid reference arm at q_ref(t) (2, N) and deviation alpha(t) (2, N)
+    [rad] drawn linearised about it, x amplification. Colour = true |u| [mm]. Same keys as
+    frames(), plus the reference arm ref_x, ref_y (N, np)."""
+    N = q_ref.shape[1]
+    xy = np.empty((2 * n_per_link, 2, N))
+    disp = np.empty((2 * n_per_link, 2, N))
+    for k in range(N):
+        g = arm_shape(q_ref[:, k], p, alpha[:, k], n=n_per_link)
+        xy[:, :, k], disp[:, :, k] = g["xy"], g["disp"]
+    pts = xy + amplification * disp
+    mag = 1e3 * np.linalg.norm(disp, axis=1)
+    n = n_per_link
+    i0 = np.r_[np.arange(0, n - 1), np.arange(n, 2 * n - 1)]
+    joints = [0, n - 1, 2 * n - 1]
+    imax, kmax = np.unravel_index(np.argmax(mag), mag.shape)
+    return {"x0": pts[i0, 0].T, "y0": pts[i0, 1].T, "x1": pts[i0 + 1, 0].T,
+            "y1": pts[i0 + 1, 1].T, "mag": (0.5 * (mag[i0] + mag[i0 + 1])).T,
+            "jx": pts[joints, 0].T, "jy": pts[joints, 1].T, "pts_x": pts[:, 0].T,
+            "pts_y": pts[:, 1].T, "ref_x": xy[:, 0].T, "ref_y": xy[:, 1].T,
+            "max": float(mag.max()), "imax": int(imax), "xy0": xy[:, :, kmax], "n": N}

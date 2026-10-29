@@ -11,6 +11,7 @@ from n1.metrics import (modal_damping, static_compliance, compliance_ellipse,
                         frf_tcp, frf_max_singular_value, operating_deflection)
 from n1.dynamics import tcp_position
 from n1.simulate import free_vibration, hammer_velocity
+from n1.motion import point_to_point, residual_vs_duration
 from n1.statics import motor_angles_for_equilibrium_pose
 from n1.metrics import mode_table as _mode_table
 from n1.statics import gravity_to_stiffness_ratios
@@ -294,3 +295,18 @@ def compliance_ellipses(p, poses):
 def ods(p, q, freq, force, zetas):
     """Operating deflection shape alpha (2,) complex [rad] (metrics.operating_deflection)."""
     return operating_deflection(np.array(q), p, freq, np.array(force), np.array(zetas))
+
+
+# ----------------------------------------------------------------------------- motion
+
+@lru_cache(maxsize=8)
+def motion(p, qA, qB, T, t_after, kind, band):
+    """motion.point_to_point (full non-linear model, fs = 1 kHz)."""
+    return point_to_point(p, np.array(qA), np.array(qB), T, t_after=t_after, kind=kind, band=band)
+
+
+@lru_cache(maxsize=64)
+def residual_row(p, qA, qB, T, t_after, kind, band):
+    """One row of motion.residual_vs_duration (one duration)."""
+    return residual_vs_duration(p, np.array(qA), np.array(qB), [T], t_after=t_after, kind=kind,
+                                band=band)

@@ -97,3 +97,22 @@ class TabView(pn.viewable.Viewer):
                     for pane in panes:
                         pane.loading = False
             run_later(job)
+
+
+def run_chain(n, step, progress=None, done=None):
+    """Run step(0) ... step(n - 1), one per server tick so that a progress bar (0-100) is
+    displayed between steps; then done(). Synchronous outside a server session."""
+    def job(i):
+        if i >= n:
+            if progress is not None:
+                progress.visible = False
+            if done is not None:
+                done()
+            return
+        step(i)
+        if progress is not None:
+            progress.value = int(100 * (i + 1) / n)
+        run_later(lambda: job(i + 1))
+    if progress is not None:
+        progress.value, progress.visible = 0, True
+    run_later(lambda: job(0))

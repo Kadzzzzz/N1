@@ -32,7 +32,8 @@ def equilibrium_pose_from_motor_angle(theta: np.ndarray, p: ArmParams, q0=None):
     Solves G(q) + K (q - theta) = 0"""
     theta = np.asarray(theta, dtype=float)
     q0 = theta.copy() if q0 is None else np.array(q0, dtype=float) # q0 is already same order of magnitude than theta
-    sol = root(_residual,q0, jac=_jacobian, args=(theta, p), method="hybr", tol=1e-12)
+    sol = root(_residual,q0, jac=lambda q,theta ,p: _jacobian(q,p),
+               args=(theta,p), method="hybr", tol=1e-12)
     if not sol.success:
         raise RuntimeError(f"equilibrium_pose: solver failed ({sol.message})")
     q = sol.x

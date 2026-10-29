@@ -21,9 +21,9 @@ def modal_analysis(q_eq: np.ndarray, p: ArmParams):
     if omega_squared[0] <= 0.0:
         raise RuntimeError("modal_analysis: K0 not positive definite")
     for r in range(phi.shape[1]): # normalize the sign of every eigenvector.
-        if np.max(phi[r]) < 0: # one mode equal one column
-            if phi[np.argmax(np.abs(phi[:, r])), r] < 0:
-                phi[:, r] = -phi[:, r]
+     # one mode equal one column
+        if phi[np.argmax(np.abs(phi[:, r])), r] < 0:
+            phi[:, r] = -phi[:, r]
     f = (np.sqrt(omega_squared)) / (2 * np.pi)
     return f, phi
 

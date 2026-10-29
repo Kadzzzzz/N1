@@ -1,0 +1,171 @@
+""" Unit tests for n1/modal.py
+Each test compares the modal analysis with a quantity computed independently
+(closed-form solution, limit case, finite differences, symmetry)
+"""
+
+import numpy as np
+import pytest
+
+from n1.params import ArmParams
+from n1.dynamics import tcp_position
+from n1.modal import (linearized_matrices, modal_analysis,
+                      tcp_mode_shape, strain_energy_share)
+
+
+def make_arm(**changes):
+    """ Reference arm: set A (UR16e, Hubert et al. 2025a), no payload, no gravity """
+    m1, lc1, I_A1 = 4.83, 0.377, 0.794
+    base = dict(l1=0.4784, l2=0.480,
+                m1=m1, lc1=lc1, Ic1=I_A1 - m1 * lc1 ** 2,
+                m2=3.65, lc2=0.352, Ic2=0.037,
+                k1=1e4, k2=1e4,
+                g=0.0)
+    base.update(changes)
+    return ArmParams(**base)
+
+
+def deg(*angles):
+    return np.radians(angles)
+
+
+def test_T1_reference_values():
+    """ Set A, g = 0: frequencies of the N1 guideline (26.10), recomputed independently """
+    p = make_arm()
+    f, _ = modal_analysis(deg(0, 0), p)
+    assert f == pytest.approx([8.2467, 47.4305], rel=1e-4)
+    f, _ = modal_analysis(deg(0, 90), p)
+    assert f == pytest.approx([10.6004, 26.7636], rel=1e-4)
+
+
+@pytest.mark.parametrize("q2", [-150, -90, -30, 0, 45, 120])
+def test_T2_closed_form(q2):
+    """ g = 0: det(K - w^2 M0) = 0 is a quadratic in w^2 (Pietrus & Gierlak 2023, eq. 44-45) """
+    p = make_arm(k1=4e4, k2=1.5e4)                  # k1 != k2 to test the coupling
+    a1, a2, a3 = p.inertia_coeffs
+    c2 = np.cos(np.radians(q2))
+    m11, m12, m22 = a1 + 2 * a2 * c2, a3 + a2 * c2, a3
+    # (k1 - w2 m11)(k2 - w2 m22) - w2^2 m12^2 = 0
+    w2 = np.sort(np.roots([m11 * m22 - m12 ** 2,
+                           -(p.k1 * m22 + p.k2 * m11),
+                           p.k1 * p.k2]).real)
+    f, _ = modal_analysis(deg(0, q2), p)
+    assert f == pytest.approx(np.sqrt(w2) / (2 * np.pi), rel=1e-10)
+
+
+def test_T3_mass_normalisation():
+    """ Phi^T M0 Phi = I and Phi^T K0 Phi = diag(w^2), also with gravity and payload """
+    p = make_arm(g=9.81, m_P=16.0)
+    q = deg(30, 70)
+    M0, K0 = linearized_matrices(q, p)
+    f, phi = modal_analysis(q, p)
+    w2 = (2 * np.pi * f) ** 2
+    assert phi.T @ M0 @ phi == pytest.approx(np.eye(2), abs=1e-10)
+    assert phi.T @ K0 @ phi == pytest.approx(np.diag(w2), rel=1e-10, abs=1e-6)
+
+
+def test_T4_rigid_joint_limits():
+    """ One joint infinitely stiff -> 1-DOF system (Spong 1987, k -> infinity) """
+    q = deg(0, 90)
+    # k1 -> inf: only q2 moves, inertia a3
+    p = make_arm(k1=1e10)
+    _, _, a3 = p.inertia_coeffs
+    f, _ = modal_analysis(q, p)
+    assert f[0] == pytest.approx(np.sqrt(p.k2 / a3) / (2 * np.pi), rel=1e-5)
+    # k2 -> inf: the arm rotates as one body about A, inertia a1 + 2 a2 cos q2
+    p = make_arm(k2=1e10)
+    a1, a2, _ = p.inertia_coeffs
+    f, _ = modal_analysis(q, p)
+    assert f[0] == pytest.approx(np.sqrt(p.k1 / (a1 + 2 * a2 * np.cos(q[1]))) / (2 * np.pi),
+                                 rel=1e-5)
+
+
+def test_T5_symmetry_and_q1_independence():
+    """ g = 0: f(q2) = f(-q2) and f does not depend on q1 (Pietrus & Gierlak 2023, p. 518) """
+    p = make_arm()
+    f_ref, _ = modal_analysis(deg(0, 60), p)
+    f_sym, _ = modal_analysis(deg(0, -60), p)
+    assert f_sym == pytest.approx(f_ref, rel=1e-12)
+    for q1 in (-90, 45, 135):
+        f, _ = modal_analysis(deg(q1, 60), p)
+        assert f == pytest.approx(f_ref, rel=1e-12)
+
+
+@pytest.mark.parametrize("q2", np.arange(-150, 151, 10))
+@pytest.mark.parametrize("k2", [1e3, 1e4, 1e5])
+def test_T6_sign_convention(q2, k2):
+    """ In every mode, the component of largest absolute value is positive """
+    p = make_arm(k2=k2, g=9.81, m_P=5.0)
+    _, phi = modal_analysis(deg(20, q2), p)
+    for r in range(phi.shape[1]):
+        assert phi[np.argmax(np.abs(phi[:, r])), r] > 0
+
+
+def test_T7_in_phase_and_opposite_modes():
+    """ Elbow at 90 deg: mode 1 = joints in phase, mode 2 = joints in opposition
+    (Pietrus & Gierlak 2023, Fig. 4) """
+    _, phi = modal_analysis(deg(0, 90), make_arm())
+    assert phi[0, 0] * phi[1, 0] > 0
+    assert phi[0, 1] * phi[1, 1] < 0
+
+
+def test_T8_gravity_stiffness_effect():
+    """ Stretched arm: gravity softens it pointing up, stiffens it hanging down,
+    no effect when horizontal (sign of sin q1 in dG/dq) """
+    p0 = make_arm(m_P=16.0)
+    pg = p0.with_(g=9.81)
+    f_ref, _ = modal_analysis(deg(0, 0), p0)
+    f_up, _ = modal_analysis(deg(90, 0), pg)
+    f_down, _ = modal_analysis(deg(-90, 0), pg)
+    f_hor, _ = modal_analysis(deg(0, 0), pg)
+    assert f_up[0] < f_ref[0] < f_down[0]
+    assert f_hor == pytest.approx(f_ref, rel=1e-12)
+    assert abs(f_up[0] / f_ref[0] - 1) < 0.05        # small effect for realistic stiffness
+
+
+def test_T9_buckling():
+    """ Joints too soft for the arm pointing up: K0 not positive definite -> RuntimeError """
+    p = make_arm(g=9.81, k1=10.0, k2=10.0)
+    with pytest.raises(RuntimeError):
+        modal_analysis(deg(90, 0), p)
+
+
+def test_T10_strain_energy_share():
+    """ Columns sum to 1; with g = 0, e_ir = d ln(w_r^2) / d ln(k_i) (finite differences) """
+    p = make_arm()
+    q = deg(0, 90)
+    f, phi = modal_analysis(q, p)
+    e = strain_energy_share(phi, p)
+    assert e.sum(axis=0) == pytest.approx([1.0, 1.0], rel=1e-12)
+    h = 1e-6
+    for i, name in enumerate(("k1", "k2")):
+        k = getattr(p, name)
+        f_plus, _ = modal_analysis(q, p.with_(**{name: k * (1 + h)}))
+        f_minus, _ = modal_analysis(q, p.with_(**{name: k * (1 - h)}))
+        sensitivity = (np.log(f_plus ** 2) - np.log(f_minus ** 2)) / (np.log(1 + h) - np.log(1 - h))
+        assert e[i] == pytest.approx(sensitivity, abs=1e-6)
+
+
+def test_T11_strain_energy_rigid_elbow():
+    """ Very stiff elbow: mode 1 stores all its energy in the shoulder """
+    p = make_arm(k2=1e8)
+    _, phi = modal_analysis(deg(0, 90), p)
+    assert strain_energy_share(phi, p)[0, 0] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_T12_tcp_mode_shape():
+    """ U = J Phi vs central finite difference of the TCP position along each mode;
+    stretched arm: the TCP can only move perpendicular to the arm (det J = 0) """
+    p = make_arm()
+    q = deg(30, 70)
+    _, phi = modal_analysis(q, p)
+    U = tcp_mode_shape(q, phi, p)
+    h = 1e-7
+    for r in range(phi.shape[1]):
+        fd = (tcp_position(q + h * phi[:, r], p) - tcp_position(q - h * phi[:, r], p)) / (2 * h)
+        assert U[:, r] == pytest.approx(fd, rel=1e-6, abs=1e-9)
+    q1 = np.radians(30)
+    q = np.array([q1, 0.0])
+    _, phi = modal_analysis(q, p)
+    U = tcp_mode_shape(q, phi, p)
+    arm_direction = np.array([np.cos(q1), np.sin(q1)])
+    assert arm_direction @ U == pytest.approx([0.0, 0.0], abs=1e-12)

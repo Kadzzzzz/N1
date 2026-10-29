@@ -307,3 +307,64 @@ def test_TS20_unstable_in_analysis_tabs():
     state.set_field("k1", 50.0)
     state.commit()
     assert "unstable" in tabs[0].note.object
+
+
+# ----------------------------------------------------------------------------- tab TCP response
+
+from n1.metrics import frf_tcp, frf_max_singular_value, operating_deflection
+from app.views.tcp_response import TcpResponseTab, FRF_RANGE, FRF_POINTS
+
+
+def test_TS21_frf_matches_n1():
+    """ FRF data = frf_tcp on the F07 grid (0.2-80 Hz), largest singular value, phases;
+    peaks annotated at f1, f2 """
+    state = AppState(damping_model="modal")
+    tab = TcpResponseTab(state)
+    tab.set_active(True)
+    df = tab.data["frf_tcp"]
+    freqs = np.linspace(*FRF_RANGE, FRF_POINTS)
+    H = frf_tcp(np.array(Q_REF), state.p, freqs, 0.02)
+    assert df["max_sv [m/N]"].to_numpy() == pytest.approx(frf_max_singular_value(H), rel=1e-12)
+    assert df["|H_xy| [m/N]"].to_numpy() == pytest.approx(np.abs(H[:, 0, 1]), rel=1e-12)
+    assert df["phase_H_yy [deg]"].to_numpy() == pytest.approx(np.degrees(np.angle(H[:, 1, 1])))
+    assert tab.peak_src.data["text"] == ["mode 1: 4.602 Hz", "mode 2: 11.606 Hz"]
+
+
+def test_TS22_operating_deflection_view():
+    """ ODS starts at f1; data = operating_deflection; frequency slider and play work """
+    state = AppState(damping_model="modal")
+    tab = TcpResponseTab(state)
+    tab.set_active(True)
+    assert tab.freq.value == pytest.approx(4.6023, rel=1e-4)
+    tab.freq.value = 8.0
+    alpha = operating_deflection(np.array(Q_REF), state.p, 8.0, [0.0, -1.0], 0.02)
+    ods = tab.data["ods"].set_index("quantity")
+    assert ods.loc["alpha1 [rad]", "real"] == pytest.approx(alpha[0].real, abs=1e-15)
+    assert ods.loc["alpha2 [rad]", "imag"] == pytest.approx(alpha[1].imag, abs=1e-15)
+    before = dict(tab.arm.segs.data)
+    tab._tick()
+    assert not np.allclose(before["x0"], tab.arm.segs.data["x0"])
+    tab.scale.value = "True scale"
+    assert "mm" in tab.arm.colorbar.title
+
+
+def test_TS23_frozen_map_ellipses():
+    """ Frozen FRF overlay, |H|max map, compliance ellipses (F08 poses + current) """
+    state = AppState()
+    tab = TcpResponseTab(state)
+    tab.set_active(True)
+    tab._on_freeze(None)
+    state.set_field("m_P", 5.0)
+    tab._on_freeze(None)
+    assert len(tab.frozen_src.data["xs"]) == 2
+    tab._on_clear(None)
+    assert len(tab.frozen_src.data["xs"]) == 0
+    assert tab.data["frf_map"].shape[0] > 10000
+    ell = tab.data["compliance_ellipses"]
+    assert len(ell) == 7
+    row = ell.iloc[3]                                         # pose (0, 90 deg) of F08
+    from n1.metrics import compliance_ellipse, static_compliance
+    cmax, _, _ = compliance_ellipse(static_compliance(np.array(Q_REF), state.p))
+    assert row["C_max [m/N]"] == pytest.approx(cmax)
+    tab.f_max.value = 30.0
+    assert tab.freq.end == 30.0 and tab.data["frf_tcp"]["f [Hz]"].iloc[-1] == 30.0

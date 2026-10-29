@@ -15,6 +15,7 @@ from app.views.status import status_bar
 from app.views.arm import arm_tab
 from app.views.configuration import configuration_tab
 from app.views.stiffness_mass import stiffness_mass_tab
+from app.views.tcp_response import tcp_response_tab
 
 pn.extension("tabulator", notifications=True)
 
@@ -23,7 +24,7 @@ def build(state=None):
     state = state or AppState()
     side, shared = sidebar(state)
     views = [("Arm & modes", arm_tab(state, shared)), ("Configuration", configuration_tab(state)),
-             ("Stiffness & mass", stiffness_mass_tab(state))]
+             ("Stiffness & mass", stiffness_mass_tab(state)), ("TCP response", tcp_response_tab(state))]
     tabs = pn.Tabs(*views, dynamic=True, sizing_mode="stretch_both")
 
     def show(event):                     # only the visible tab computes

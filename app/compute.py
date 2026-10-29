@@ -7,7 +7,8 @@ import pandas as pd
 
 from n1.modal import modal_analysis, tcp_mode_shape, strain_energy_share
 from n1.metrics import (modal_damping, static_compliance, compliance_ellipse,
-                        hammer_response_linear, modal_coordinates, tornado, sensitivities)
+                        hammer_response_linear, modal_coordinates, tornado, sensitivities,
+                        frf_tcp, frf_max_singular_value, operating_deflection)
 from n1.dynamics import tcp_position
 from n1.simulate import free_vibration, hammer_velocity
 from n1.statics import motor_angles_for_equilibrium_pose
@@ -237,3 +238,59 @@ def sensitivity_table(p, q, names):
     s = sensitivities(p, np.array(q), list(names))
     return pd.DataFrame({"parameter": list(s), "S_f1 [-]": [v[0] for v in s.values()],
                          "S_f2 [-]": [v[1] for v in s.values()]})
+
+
+# ----------------------------------------------------------------------------- TCP response
+
+ELLIPSE_POSES_DEG = ((0, 0), (30, 60), (60, 100), (0, 90), (-20, 140), (45, 30))   # as F08
+FRF_MAP_Q2_STEP_DEG = 2.5
+
+
+@lru_cache(maxsize=64)
+def frf(p, q, f_min, f_max, n, zetas):
+    """TCP receptance on np.linspace(f_min, f_max, n): freqs [Hz], H (n, 2, 2) [m/N],
+    largest singular value (n,) [m/N]."""
+    freqs = np.linspace(f_min, f_max, n)
+    H = frf_tcp(np.array(q), p, freqs, np.array(zetas))
+    return freqs, H, frf_max_singular_value(H)
+
+
+@lru_cache(maxsize=8)
+def frf_map(p, q1, f_min, f_max, n, model, zeta):
+    """|H|max(f, q2) [m/N] for q2 in [-150, 150] deg at fixed q1 (damping of each pose from the
+    interface damping model). Returns q2_deg (n_q,), freqs (n,), M (n_q, n) with NaN rows
+    for unstable poses."""
+    q2s = np.arange(-150.0, 150.0 + 1e-9, FRF_MAP_Q2_STEP_DEG)
+    freqs = np.linspace(f_min, f_max, n)
+    M = np.full((len(q2s), n), np.nan)
+    for i, b in enumerate(q2s):
+        q = key((q1, np.radians(b)))
+        try:
+            z = tuple(float(x) for x in zetas(p, q, model, zeta))
+        except RuntimeError:
+            continue
+        M[i] = frf(p, q, f_min, f_max, n, z)[2]
+    return q2s, freqs, M
+
+
+@lru_cache(maxsize=32)
+def compliance_ellipses(p, poses):
+    """Static compliance ellipse at the TCP for each pose (tuple of (q1, q2) [rad]): rows with
+    pose, TCP position, C_max, C_min [m/N], angle [rad] (NaN if unstable)."""
+    rows = []
+    for q in poses:
+        qa = np.array(q)
+        x, y = tcp_position(qa, p)
+        try:
+            cmax, cmin, ang = compliance_ellipse(static_compliance(qa, p))
+            modes(p, key(q))                                  # raises if unstable
+        except RuntimeError:
+            cmax = cmin = ang = np.nan
+        rows.append({"q1_deg": np.degrees(q[0]), "q2_deg": np.degrees(q[1]), "x [m]": x, "y [m]": y,
+                     "C_max [m/N]": cmax, "C_min [m/N]": cmin, "angle [rad]": ang})
+    return pd.DataFrame(rows)
+
+
+def ods(p, q, freq, force, zetas):
+    """Operating deflection shape alpha (2,) complex [rad] (metrics.operating_deflection)."""
+    return operating_deflection(np.array(q), p, freq, np.array(force), np.array(zetas))

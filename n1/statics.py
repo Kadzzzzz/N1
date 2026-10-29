@@ -53,3 +53,12 @@ def static_deflection(q_eq: np.ndarray, p: ArmParams):
     return np.asarray(q_eq) - motor_angles_for_equilibrium_pose(q_eq,p)
 
 
+
+def gravity_to_stiffness_ratios(p: ArmParams):
+    """Dimensionless gravity / joint stiffness ratios (g A / k1, g B / k2) [-] (printed by
+    ArmParams.summary). They are gearbox deflections [rad] in two reference poses:
+        q = (0, 90 deg):   G = (g A, 0)  ->  q1 - theta1 = -g A / k1
+        q = (-90, 90 deg): G = (g B, g B) -> q2 - theta2 = -g B / k2
+    and measure how much gravity softens K0 = K + dG/dq (|dG2/dq2| <= g B)."""
+    A, B = p.gravity_coeffs
+    return p.g * A / p.k1, p.g * B / p.k2

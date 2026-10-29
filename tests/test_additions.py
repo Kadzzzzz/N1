@@ -205,3 +205,14 @@ def test_TA15_frf_from_impulse_vs_modal_frf():
     idx = np.searchsorted(freqs, probe)
     H_modal = frf_tcp(q, P, freqs[idx], zetas) @ e
     assert H[:, idx].T == pytest.approx(H_modal, abs=1e-4 * np.abs(H_modal).max())
+
+
+# ----------------------------------------------------------------------------- gravity ratios
+
+def test_TA16_gravity_to_stiffness_ratios():
+    """ g A / k1 and g B / k2 = static gearbox deflections in the two reference poses """
+    from n1.statics import gravity_to_stiffness_ratios, static_deflection
+    rA, rB = gravity_to_stiffness_ratios(P)
+    assert static_deflection(deg(0, 90), P) == pytest.approx([-rA, 0.0], abs=1e-15)
+    assert static_deflection(deg(-90, 90), P)[1] == pytest.approx(-rB, rel=1e-12)
+    assert gravity_to_stiffness_ratios(P.with_(g=0.0)) == (0.0, 0.0)

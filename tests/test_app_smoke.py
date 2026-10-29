@@ -136,3 +136,106 @@ def test_TS10_derived_quantities():
     d = compute.derived(set_A())
     assert d["a1 [kg·m²]"] == pytest.approx(set_A().inertia_coeffs[0])
     assert d["moving mass [kg]"] == pytest.approx(set_A().total_moving_mass)
+
+
+# ----------------------------------------------------------------------------- tab Arm & modes
+
+from bokeh.events import Tap
+from n1.dynamics import tcp_position, tcp_jacobian
+from n1.metrics import mode_table, hammer_response_linear, modal_damping
+from n1.modal import modal_analysis
+from app.views.arm import ArmTab, MODE_OPTIONS
+
+
+def make_tab(**state_params):
+    state = AppState(**state_params)
+    side, shared = sidebar(state)
+    return state, ArmTab(state, shared), shared
+
+
+def test_TS11_mode_table_matches_first_figures():
+    """ Mode table of the tab = n1 mode_table (first_figures, modal zeta = 0.02) """
+    state, tab, _ = make_tab(damping_model="modal")
+    ref = mode_table(np.array(Q_REF), set_A(), "modal", 0.02)
+    df = tab.table.value
+    assert df["f [Hz]"].to_numpy() == pytest.approx(ref["f [Hz]"].to_numpy(), rel=1e-12)
+    assert df["E shoulder [%]"].to_numpy() == pytest.approx(100 * ref["e_shoulder"].to_numpy())
+    assert df["m_eff/m y [%]"].to_numpy() == pytest.approx(100 * ref["meff_ratio_y"].to_numpy())
+    assert "4.602 Hz" in tab.readout.object
+
+
+@pytest.mark.parametrize("mode", list(MODE_OPTIONS))
+@pytest.mark.parametrize("scale", ["True scale", "Auto"])
+def test_TS12_every_animation_builds(mode, scale):
+    """ Every mode / scale combination gives frames; the loop advances without error """
+    state, tab, _ = make_tab()
+    tab.scale.value = scale
+    tab.mode.value = mode
+    fr = tab.arm.frames
+    assert fr is not None and fr["n"] >= 10 and fr["max"] > 0
+    before = dict(tab.arm.segs.data)
+    for _ in range(3):
+        tab._tick()
+    assert not np.allclose(before["x0"], tab.arm.segs.data["x0"])
+    tab.real_ratio.value = True
+    tab.mult.value = 5.0
+
+
+def test_TS13_true_scale_and_hammer_values():
+    """ Hammer plot = tcp_displacement of hammer_response_linear (F12 data); True-scale
+    colour bar in mm, peak of the replay = peak of the response """
+    state, tab, _ = make_tab()
+    p, q = state.p, np.array(Q_REF)
+    f, phi = modal_analysis(q, p)
+    z = modal_damping(f, phi, p, "joint")
+    df = tab.hammer_data
+    t = df["t [s]"].to_numpy()
+    alpha, _ = hammer_response_linear(q, p, [0.0, -1.0], t, z)
+    u = tcp_jacobian(q, p) @ alpha
+    assert df["tcp_x [mm]"].to_numpy() == pytest.approx(1e3 * u[0], abs=1e-9)
+    assert df["tcp_y [mm]"].to_numpy() == pytest.approx(1e3 * u[1], abs=1e-9)
+    tab.scale.value = "True scale"
+    tab.mode.value = "Hammer replay"
+    assert "mm" in tab.arm.colorbar.title
+    assert tab.arm.frames["max"] == pytest.approx(1e3 * np.linalg.norm(u, axis=0).max(), rel=0.02)
+
+
+def test_TS14_nonlinear_check():
+    """ Exact non-linear simulation: small gap for a 1 N s blow, overlay filled """
+    state, tab, _ = make_tab()
+    tab._on_nonlinear(None)
+    assert len(tab.nl_src.data["t"]) > 100
+    assert "Max gap" in tab.nl_info.object
+
+
+def test_TS15_drag_tap_probe_freeze():
+    """ Dragging the TCP sets the pose by inverse kinematics; tap places a probe;
+    freeze shows a second animated arm """
+    state, tab, shared = make_tab()
+    target = (0.5, 0.3)
+    shared["elbow"].value = "elbow down"
+    tab.arm.handle.data = {"x": [target[0]], "y": [target[1]]}
+    assert tcp_position(state.q_array, state.p) == pytest.approx(target, abs=1e-9)
+    assert state.q[1] > 0
+    shared["elbow"].value = "elbow up"                       # flip branch, same TCP
+    assert state.q[1] < 0
+    assert tcp_position(state.q_array, state.p) == pytest.approx(target, abs=1e-9)
+    B = tab.arm.frames["xy0"][40]                             # elbow
+    tab._on_tap(Tap(model=tab.arm.fig, x=float(B[0]), y=float(B[1])))
+    assert tab.arm.probe_index is not None and tab.h_probe_pane.visible
+    assert np.isfinite(tab.hammer_data["probe_x [mm]"]).all()
+    tab._on_freeze(None)
+    assert tab.cmp_box.visible and tab.cmp.frames is not None
+    tab._tick()
+    tab._on_unfreeze(None)
+    assert not tab.cmp_box.visible
+
+
+def test_TS16_unstable_arm_in_tab():
+    """ Buckling arm: clear message, no exception; back to normal afterwards """
+    state, tab, _ = make_tab()
+    state.set_field("k1", 50.0)
+    assert tab.message.visible and tab.arm.frames is None
+    tab._tick()
+    state.set_field("k1", 1e4)
+    assert not tab.message.visible and tab.arm.frames is not None

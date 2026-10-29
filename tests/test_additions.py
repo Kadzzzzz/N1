@@ -216,3 +216,13 @@ def test_TA16_gravity_to_stiffness_ratios():
     assert static_deflection(deg(0, 90), P) == pytest.approx([-rA, 0.0], abs=1e-15)
     assert static_deflection(deg(-90, 90), P)[1] == pytest.approx(-rB, rel=1e-12)
     assert gravity_to_stiffness_ratios(P.with_(g=0.0)) == (0.0, 0.0)
+
+
+def test_TA17_arm_shape_time_history():
+    """ alpha (2, N): disp (2n, 2, N), each column = arm_shape of that sample """
+    q = deg(0, 90)
+    alpha = np.array([[1e-3, -2e-3, 0.5e-3], [0.0, 1e-3, 2e-3]])
+    disp = arm_shape(q, P, alpha, n=5)["disp"]
+    assert disp.shape == (10, 2, 3)
+    for k in range(3):
+        assert disp[:, :, k] == pytest.approx(arm_shape(q, P, alpha[:, k], n=5)["disp"], abs=1e-18)

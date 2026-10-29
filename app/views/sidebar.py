@@ -7,6 +7,7 @@ import panel as pn
 
 from n1.presets import PRESETS
 from n1.dynamics import tcp_position
+from n1.kinematics import inverse_kinematics
 
 from .. import compute
 from ..style import (FIELDS, SECTIONS, COLORS, ZETA_RANGE_PCT, ZETA2_WARNING, Q1_RANGE_DEG,
@@ -257,8 +258,26 @@ def _pose_section(state):
         q1.value, q2.value = (round(float(np.degrees(x)), 6) for x in event.new)
         syncing[0] = False
     state.param.watch(on_state, "q")
-    elbow = pn.widgets.RadioButtonGroup(options=["elbow up", "elbow down"], value="elbow up",
-                                        color="default", sizing_mode="stretch_width")
+    elbow = pn.widgets.RadioButtonGroup(options=["elbow up", "elbow down"],
+                                        value="elbow up" if state.q[1] < 0 else "elbow down",
+                                        color="default", sizing_mode="stretch_width",
+                                        description="Elbow branch (up: q2 < 0). Switching keeps the TCP.")
+
+    def flip_branch(event):
+        if syncing[0]:
+            return
+        want_up = event.new == "elbow up"
+        if (state.q[1] < 0) != want_up and state.q[1] != 0.0:
+            q, _ = inverse_kinematics(tcp_position(state.q_array, state.p), state.p, elbow_up=want_up)
+            state.set_pose(q)
+    elbow.param.watch(flip_branch, "value")
+
+    def follow_branch(event):
+        if event.new[1] != 0.0:
+            syncing[0] = True
+            elbow.value = "elbow up" if event.new[1] < 0 else "elbow down"
+            syncing[0] = False
+    state.param.watch(follow_branch, "q")
     tcp = pn.pane.Markdown(margin=(0, 10))
 
     def show_tcp(*_):

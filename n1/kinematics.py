@@ -77,10 +77,11 @@ def point_on_link_jacobian(q, p: ArmParams, link: int, s):
 
 def arm_shape(q, p: ArmParams, alpha=None, n: int = 21):
     """Geometry to draw: n points per link and their linearised displacement for a joint
-    vibration alpha (2,) [rad] (real, or complex for a harmonic response):
+    vibration alpha (2,) [rad] (real, or complex for a harmonic response), or a time history
+    alpha (2, N):
         u(s) = J_s(q) alpha     (J_s = point_on_link_jacobian)
-    Returns a dict of arrays, 2n rows: link (1 or 2), s [m], xy (2n, 2) [m], disp (2n, 2) [m]
-    (zeros if alpha is None). Generic 'beam mesh' format: points + displacements."""
+    Returns a dict of arrays, 2n rows: link (1 or 2), s [m], xy (2n, 2) [m], disp (2n, 2) or
+    (2n, 2, N) [m] (zeros if alpha is None). Generic 'beam mesh' format: points + displacements."""
     links, ss, xy, disp = [], [], [], []
     for link, length in ((1, p.l1), (2, p.l2)):
         s = np.linspace(0.0, length, n)

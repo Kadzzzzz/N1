@@ -141,7 +141,7 @@ def test_TS10_derived_quantities():
 # ----------------------------------------------------------------------------- tab Arm & modes
 
 from bokeh.events import Tap
-from n1.dynamics import tcp_position, tcp_jacobian
+from n1.model import tcp_position, tcp_jacobian
 from n1.metrics import mode_table, hammer_response_linear, modal_damping
 from n1.modal import modal_analysis
 from app.views.arm import ArmTab, MODE_OPTIONS

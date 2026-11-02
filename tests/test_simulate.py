@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from n1.params import ArmParams
-from n1.dynamics import mass_matrix, tcp_jacobian
+from n1.model import mass_matrix, tcp_jacobian
 from n1.modal import modal_analysis, linearized_matrices
 from n1.simulate import simulate, free_vibration, hammer_velocity, vibration_energy
 

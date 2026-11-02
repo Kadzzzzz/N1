@@ -29,9 +29,8 @@ import numpy as np
 import pandas as pd
 
 from n1.params import ArmParams
-from n1.statics import static_deflection
 from n1.modal import modal_analysis, tcp_mode_shape, strain_energy_share
-from n1.dynamics import tcp_position
+from n1.model import static_deflection, tcp_position
 from n1.metrics import (effective_inertias, christian_estimate, static_compliance,
                         compliance_ellipse)
 

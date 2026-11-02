@@ -4,7 +4,7 @@
 import numpy as np
 from scipy.linalg import eigh
 from n1.params import ArmParams
-from n1.dynamics import mass_matrix, gravity_stiffness, tcp_jacobian
+from n1.model import mass_matrix, gravity_stiffness, tcp_jacobian
 
 def linearized_matrices(q_eq: np.ndarray, p: ArmParams):
     q_eq = np.asarray(q_eq, dtype=float)

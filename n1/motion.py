@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from n1.params import ArmParams
-from n1.dynamics import gravity_vector, gravity_stiffness, tcp_position
+from n1.model import gravity_vector, gravity_stiffness, tcp_position
 from n1.modal import modal_analysis
 from n1.simulate import simulate
 

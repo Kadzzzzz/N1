@@ -7,8 +7,7 @@ import numpy as np
 import pytest
 
 from n1.params import ArmParams
-from n1.dynamics import gravity_vector
-from n1.statics import (stability_control, motor_angles_for_equilibrium_pose,
+from n1.model import (gravity_vector, stability_control, motor_angles_for_equilibrium_pose,
                         equilibrium_pose_from_motor_angle, static_deflection)
 
 

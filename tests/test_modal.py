@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from n1.params import ArmParams
-from n1.dynamics import tcp_position
+from n1.model import tcp_position
 from n1.modal import (linearized_matrices, modal_analysis,
                       tcp_mode_shape, strain_energy_share)
 

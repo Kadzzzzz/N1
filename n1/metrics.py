@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from n1.params import ArmParams
-from n1.dynamics import tcp_jacobian, tcp_position, mass_matrix
+from n1.model import tcp_jacobian, tcp_position, mass_matrix
 from n1.kinematics import point_on_link_jacobian
 from n1.statics import motor_angles_for_equilibrium_pose
 from n1.modal import linearized_matrices, modal_analysis, strain_energy_share, tcp_mode_shape

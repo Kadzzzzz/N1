@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from n1.presets import set_A
-from n1.dynamics import joint_positions, tcp_position, tcp_jacobian
+from n1.model import joint_positions, tcp_position, tcp_jacobian
 from n1.kinematics import point_on_link, point_on_link_jacobian, arm_shape
 from n1.modal import modal_analysis, tcp_mode_shape, linearized_matrices
 from n1.metrics import (tcp_displacement, operating_deflection, frf_point, frf_tcp,

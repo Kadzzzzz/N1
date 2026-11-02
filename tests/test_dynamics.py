@@ -7,7 +7,7 @@ import pytest
 from scipy.integrate import solve_ivp, trapezoid
 
 from n1.params import ArmParams
-from n1.dynamics import (mass_matrix, coriolis_vector, gravity_vector, gravity_stiffness,
+from n1.model import (mass_matrix, coriolis_vector, gravity_vector, gravity_stiffness,
                          gravitational_potential_energy, potential_energy, kinetic_energy,
                          total_energy, joint_positions, tcp_position, tcp_jacobian,
                          constant_motors, rhs)

@@ -5,8 +5,7 @@ Used to cross-check the linearised modal analysis and for motions (point-to-poin
 import numpy as np
 from scipy.integrate import solve_ivp
 from n1.params import ArmParams
-from n1.dynamics import rhs, constant_motors, total_energy, potential_energy, mass_matrix, tcp_jacobian
-from n1.statics import motor_angles_for_equilibrium_pose
+from n1.model import motor_angles_for_equilibrium_pose, rhs, constant_motors, total_energy, potential_energy, mass_matrix, tcp_jacobian
 
 def simulate(x0, p, motors, t_end, fs=1000.0, rtol=1e-10, atol=1e-12):
     """Generic integrator. Returns t , q , qd"""

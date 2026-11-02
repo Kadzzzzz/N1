@@ -9,7 +9,9 @@ import pytest
 from n1.params import ArmParams, set_A
 from n1.model import tcp_position, tcp_jacobian
 from n1.modal import (linearized_matrices, modal_analysis, tcp_mode_shape, strain_energy_share,
-                      static_compliance, compliance_ellipse, with_joint_damping, modal_damping)
+                      static_compliance, compliance_ellipse, with_joint_damping, modal_damping,
+                      frf_tcp, hammer_response)
+from n1.simulate import free_vibration, hammer_velocity
 
 
 def make_arm(**changes):
@@ -170,55 +172,126 @@ def test_T12_tcp_mode_shape():
     arm_direction = np.array([np.cos(q1), np.sin(q1)])
     assert arm_direction @ U == pytest.approx([0.0, 0.0], abs=1e-12)
 
-# Static compliance and damping
-    
-    Q = deg(20, 70)  # generic pose (no symmetry)
 
-    def test_T13_compliance_is_static_response():
-        """ C F = TCP displacement obtained by solving the linearised statics K0 dq = J^T F
-        independently; C is symmetric. With gravity and payload (K0 != K) """
-        p = set_A()
-        C = static_compliance(Q, p)
-        _, K0 = linearized_matrices(Q, p)
-        J = tcp_jacobian(Q, p)
-        F = np.array([3.0, -7.0])
-        assert C @ F == pytest.approx(J @ np.linalg.solve(K0, J.T @ F), rel=1e-12)
-        assert C == pytest.approx(C.T, rel=1e-12)
+# ---------------------------------------------------------------------------
+# Static compliance and damping (step 3a)
+# ---------------------------------------------------------------------------
 
-    def test_T14_compliance_closed_form_without_gravity():
-        """ g = 0: K0 = K diagonal, so C = J1 J1^T / k1 + J2 J2^T / k2 (J_i = column i of J) """
-        p = make_arm(k1=4e4, k2=1.5e4)
-        J = tcp_jacobian(Q, p)
-        C_ref = np.outer(J[:, 0], J[:, 0]) / p.k1 + np.outer(J[:, 1], J[:, 1]) / p.k2
-        assert static_compliance(Q, p) == pytest.approx(C_ref, rel=1e-12)
+Q = deg(20, 70)  # generic pose (no symmetry)
 
-    def test_T15_ellipse_stretched_arm():
-        """ Stretched arm (det J = 0): the TCP cannot move along the arm, so the smallest compliance
-        is zero and the most compliant direction is perpendicular to the arm """
-        p = set_A()
-        q1 = np.radians(30.0)
-        c_max, c_min, angle = compliance_ellipse(static_compliance([q1, 0.0], p))
-        assert c_max > 0
-        assert c_min < 1e-9 * c_max
-        assert abs(np.cos(angle - q1)) < 1e-6
 
-    def test_T16_joint_damping_proportional():
-        """ D = (2 zeta / w1) K (g = 0, exact): zeta_1 = zeta and zeta_2 = zeta w2 / w1;
-        the original arm is unchanged """
-        p0 = make_arm()
-        p = with_joint_damping(p0, 0.02, Q)
-        assert p0.d1 == 0.0 and p0.d2 == 0.0
-        f, phi = modal_analysis(Q, p)
-        assert modal_damping(f, phi, p, "joint") == pytest.approx([0.02, 0.02 * f[1] / f[0]],
-                                                                  rel=1e-10)
+def test_T13_compliance_is_static_response():
+    """ C F = TCP displacement obtained by solving the linearised statics K0 dq = J^T F
+    independently; C is symmetric. With gravity and payload (K0 != K) """
+    p = set_A()
+    C = static_compliance(Q, p)
+    _, K0 = linearized_matrices(Q, p)
+    J = tcp_jacobian(Q, p)
+    F = np.array([3.0, -7.0])
+    assert C @ F == pytest.approx(J @ np.linalg.solve(K0, J.T @ F), rel=1e-12)
+    assert C == pytest.approx(C.T, rel=1e-12)
 
-    def test_T17_modal_damping_options():
-        """ 'modal': the same zeta for every mode; missing zeta or unknown model -> ValueError """
-        p = make_arm()
-        f, phi = modal_analysis(Q, p)
-        assert modal_damping(f, phi, p, "modal", 0.03) == pytest.approx([0.03, 0.03])
-        assert modal_damping(f, phi, p, "joint") == pytest.approx([0.0, 0.0])  # d1 = d2 = 0
-        with pytest.raises(ValueError):
-            modal_damping(f, phi, p, "modal")
-        with pytest.raises(ValueError):
-            modal_damping(f, phi, p, "rayleigh")
+
+def test_T14_compliance_closed_form_without_gravity():
+    """ g = 0: K0 = K diagonal, so C = J1 J1^T / k1 + J2 J2^T / k2 (J_i = column i of J) """
+    p = make_arm(k1=4e4, k2=1.5e4)
+    J = tcp_jacobian(Q, p)
+    C_ref = np.outer(J[:, 0], J[:, 0]) / p.k1 + np.outer(J[:, 1], J[:, 1]) / p.k2
+    assert static_compliance(Q, p) == pytest.approx(C_ref, rel=1e-12)
+
+
+def test_T15_ellipse_stretched_arm():
+    """ Stretched arm (det J = 0): the TCP cannot move along the arm, so the smallest compliance
+    is zero and the most compliant direction is perpendicular to the arm """
+    p = set_A()
+    q1 = np.radians(30.0)
+    c_max, c_min, angle = compliance_ellipse(static_compliance([q1, 0.0], p))
+    assert c_max > 0
+    assert c_min < 1e-9 * c_max
+    assert abs(np.cos(angle - q1)) < 1e-6
+
+
+def test_T16_joint_damping_proportional():
+    """ D = (2 zeta / w1) K (g = 0, exact): zeta_1 = zeta and zeta_2 = zeta w2 / w1;
+    the original arm is unchanged """
+    p0 = make_arm()
+    p = with_joint_damping(p0, 0.02, Q)
+    assert p0.d1 == 0.0 and p0.d2 == 0.0
+    f, phi = modal_analysis(Q, p)
+    assert modal_damping(f, phi, p, "joint") == pytest.approx([0.02, 0.02 * f[1] / f[0]],
+                                                              rel=1e-10)
+
+
+def test_T17_modal_damping_options():
+    """ 'modal': the same zeta for every mode; missing zeta or unknown model -> ValueError """
+    p = make_arm()
+    f, phi = modal_analysis(Q, p)
+    assert modal_damping(f, phi, p, "modal", 0.03) == pytest.approx([0.03, 0.03])
+    assert modal_damping(f, phi, p, "joint") == pytest.approx([0.0, 0.0])  # d1 = d2 = 0
+    with pytest.raises(ValueError):
+        modal_damping(f, phi, p, "modal")
+    with pytest.raises(ValueError):
+        modal_damping(f, phi, p, "rayleigh")
+
+
+# ---------------------------------------------------------------------------
+# Linear responses (step 3b)
+# ---------------------------------------------------------------------------
+
+
+def test_T18_frf_static_limit():
+    """ H(0) = sum U_r U_r^T / w_r^2 = J K0^-1 J^T = static compliance, purely real """
+    p = set_A()
+    H0 = frf_tcp(Q, p, [0.0], 0.02)[0]
+    assert H0.real == pytest.approx(static_compliance(Q, p), rel=1e-10)
+    assert np.max(np.abs(H0.imag)) < 1e-15
+
+
+def test_T19_frf_peak_at_first_mode():
+    """ |H_yy| peaks at f1 (set A, 16 kg, pose (20, 70) deg: f1 = 4.034 Hz) and the peak is
+    about 1 / (2 zeta) times the static value (resonance of a 1-DOF oscillator) """
+    p = set_A()
+    f, _ = modal_analysis(Q, p)
+    freqs = np.linspace(0.1, 2 * f[1], 4000)
+    H_yy = np.abs(frf_tcp(Q, p, freqs, 0.02)[:, 1, 1])
+    assert freqs[np.argmax(H_yy)] == pytest.approx(f[0], rel=2e-3)
+    assert H_yy.max() > 10 * H_yy[0]
+
+
+def test_T20_hammer_initial_velocity():
+    """ alpha(0) = 0 and alpha'(0) = phi eta'(0) = M0^-1 J^T I (impulse-momentum, simulate.py) """
+    p = set_A()
+    I = np.array([0.0, -1.0])
+    h = 1e-7
+    alpha, eta = hammer_response(Q, p, I, [0.0, h], [0.02, 0.02])
+    assert alpha[:, 0] == pytest.approx([0.0, 0.0], abs=1e-15)
+    assert alpha[:, 1] / h == pytest.approx(hammer_velocity(Q, p, I), rel=1e-5)
+    assert eta.shape == (2, 2)
+
+
+def test_T21_hammer_linear_vs_nonlinear():
+    """ Small impulse, D = 0: analytic modal response (path B) = non-linear simulation (path A) """
+    p = set_A()
+    I = np.array([0.0, -0.05])
+    t, q, _, _ = free_vibration(Q, p, qd0=hammer_velocity(Q, p, I), t_end=1.0)
+    alpha, _ = hammer_response(Q, p, I, t, 0.0)
+    error = np.max(np.abs(q - Q[:, None] - alpha)) / np.max(np.abs(alpha))
+    assert error < 1e-3
+
+
+def test_T22_hammer_damped_envelope():
+    """ With damping, eta_r stays below its envelope eta_r'(0) exp(-zeta_r w_r t) / w_dr
+    and touches it (|sin| = 1): the decay rate is zeta_r w_r """
+    p = set_A()
+    f, phi = modal_analysis(Q, p)
+    zetas = np.array([0.02, 0.05])
+    I = np.array([0.0, -1.0])
+    t = np.linspace(0.0, 5.0, 50001)
+    _, eta = hammer_response(Q, p, I, t, zetas)
+    eta_dot0 = tcp_mode_shape(Q, phi, p).T @ I
+    omega_r = 2 * np.pi * f
+    omega_d = omega_r * np.sqrt(1 - zetas ** 2)
+    for r in range(2):
+        envelope = np.abs(eta_dot0[r]) / omega_d[r] * np.exp(-zetas[r] * omega_r[r] * t)
+        assert np.all(np.abs(eta[r]) <= envelope * (1 + 1e-9))
+        assert np.max(np.abs(eta[r]) / envelope) > 0.999

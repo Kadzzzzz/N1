@@ -10,6 +10,7 @@ from n1.params import ArmParams
 from n1.model import mass_matrix, gravity_stiffness, tcp_jacobian
 
 
+
 # Modes
 
 def linearized_matrices(q_eq: np.ndarray, p: ArmParams):
@@ -51,9 +52,7 @@ def strain_energy_share(phi: np.ndarray, p: ArmParams):
     return energy / energy.sum(axis=0)
 
 
-
 # Static compliance
-
 
 def static_compliance(q_eq, p: ArmParams):
     """Static compliance at the TCP, C = J K0^-1 J^T [m/N] (Busch et al. 2022 eq. 4;
@@ -72,9 +71,7 @@ def compliance_ellipse(C):
     return values[1], max(values[0], 0.0), float(np.arctan2(v[1], v[0]))
 
 
-
 # Damping
-
 
 def with_joint_damping(p: ArmParams, zeta: float, q_ref):
     """Joint dampers proportional to the stiffness, d_i = 2 zeta k_i / omega_1(q_ref)
@@ -102,3 +99,41 @@ def modal_damping(f, phi, p: ArmParams, model: str = "joint", zeta: float = None
 
 
 # Responses
+
+def frf_tcp(q_eq, p: ArmParams, freqs, zetas):
+    """Receptance at the TCP by modal superposition (Mousavi et al. 2018 eq. 6-7):
+    H(w) = sum_r U_r U_r^T / (w_r^2 - w^2 + 2 i zeta_r w_r w)   [m/N], shape (n_freqs, 2, 2).
+    zetas: one damping ratio per mode (e.g. from modal_damping) or a single value.
+    H(0) = static_compliance(q_eq, p)."""
+    q_eq = np.asarray(q_eq, dtype=float)
+    f, phi = modal_analysis(q_eq, p)
+    U = tcp_mode_shape(q_eq, phi, p)
+    omega_r = 2 * np.pi * f
+    omega = 2 * np.pi * np.asarray(freqs, dtype=float)
+    zetas = np.broadcast_to(np.asarray(zetas, dtype=float), omega_r.shape)   # scalar -> one per mode
+    H = np.zeros((len(omega), 2, 2), dtype=complex)
+    for r in range(len(omega_r)):
+        den = omega_r[r]**2 - omega**2 + 2j * zetas[r] * omega_r[r] * omega   # (n_freqs,)
+        H += np.outer(U[:, r], U[:, r]) / den[:, None, None]
+    return H
+
+
+def hammer_response(q_eq, p: ArmParams, impulse, t, zetas):
+    """Linear response to an impulse I [N s] at the TCP at t = 0 (modal superposition):
+    eta_r(0) = 0, eta_r'(0) = U_r^T I,
+    eta_r(t) = eta_r'(0) exp(-zeta_r w_r t) sin(w_dr t) / w_dr,   w_dr = w_r sqrt(1 - zeta_r^2).
+    Returns alpha = phi eta (2, N) [rad] and eta (n_modes, N).
+    Contribution of mode r to alpha: np.outer(phi[:, r], eta[r])."""
+    q_eq = np.asarray(q_eq, dtype=float)
+    t = np.asarray(t, dtype=float)
+    f, phi = modal_analysis(q_eq, p)
+    U = tcp_mode_shape(q_eq, phi, p)
+    omega_r = 2 * np.pi * f
+    zetas = np.broadcast_to(np.asarray(zetas, dtype=float), omega_r.shape)
+    omega_d = omega_r * np.sqrt(1 - zetas**2)
+    eta_dot0 = U.T @ np.asarray(impulse, dtype=float)
+    eta = np.zeros((len(omega_r), len(t)))
+    for r in range(len(omega_r)):
+        eta[r] = (eta_dot0[r] * np.exp(-zetas[r] * omega_r[r] * t)
+                  * np.sin(omega_d[r] * t) / omega_d[r])
+    return phi @ eta, eta

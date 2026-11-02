@@ -5,7 +5,7 @@ Each test compares ArmParams with a quantity computed independently
 import pytest
 from dataclasses import FrozenInstanceError
 
-from n1.params import ArmParams
+from n1.params import ArmParams, set_A, set_B, preset, PRESETS
 
 
 def make_arm(**changes):
@@ -91,3 +91,32 @@ def test_T7_validation():
         make_arm(k1=0.0)            # zero stiffness
     with pytest.raises(ValueError):
         make_arm(l2=-0.4)           # negative length
+
+def test_T8_presets_inertia_about_shoulder():
+    """ Presets store Ic about the centre of mass: Ic1 + m1 lc1^2 = inertia about A from the source """
+    for p, I_A1 in ((set_A(), 0.794), (set_B(), 1.231)):
+        assert p.Ic1 + p.m1 * p.lc1 ** 2 == pytest.approx(I_A1)
+        assert p.Ic1 > 0
+
+
+def test_T9_presets_nominal_values_and_changes():
+    """ Nominal payloads 16 kg (A) and 5 kg (B); changes given at creation are applied,
+    the other values keep the preset value """
+    assert set_A().m_P == 16.0 and set_B().m_P == 5.0
+    p = set_A(k1=2e4, m_P=0.0)
+    assert p.k1 == 2e4 and p.m_P == 0.0
+    assert p.k2 == set_A().k2                     # untouched parameter keeps its preset value
+
+
+def test_T10_preset_by_name():
+    """ preset('A') is set_A(); every name of PRESETS works; changes are passed on """
+    assert preset("A") == set_A()
+    assert preset("B", g=0.0) == set_B(g=0.0)
+    for name in PRESETS:
+        assert isinstance(preset(name), ArmParams)
+
+
+def test_T11_unknown_preset():
+    """ An unknown name gives a clear ValueError, not a KeyError """
+    with pytest.raises(ValueError):
+        preset("C")

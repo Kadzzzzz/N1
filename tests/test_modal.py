@@ -6,10 +6,10 @@ Each test compares the modal analysis with a quantity computed independently
 import numpy as np
 import pytest
 
-from n1.params import ArmParams
-from n1.model import tcp_position
-from n1.modal import (linearized_matrices, modal_analysis,
-                      tcp_mode_shape, strain_energy_share)
+from n1.params import ArmParams, set_A
+from n1.model import tcp_position, tcp_jacobian
+from n1.modal import (linearized_matrices, modal_analysis, tcp_mode_shape, strain_energy_share,
+                      static_compliance, compliance_ellipse, with_joint_damping, modal_damping)
 
 
 def make_arm(**changes):
@@ -169,3 +169,56 @@ def test_T12_tcp_mode_shape():
     U = tcp_mode_shape(q, phi, p)
     arm_direction = np.array([np.cos(q1), np.sin(q1)])
     assert arm_direction @ U == pytest.approx([0.0, 0.0], abs=1e-12)
+
+# Static compliance and damping
+    
+    Q = deg(20, 70)  # generic pose (no symmetry)
+
+    def test_T13_compliance_is_static_response():
+        """ C F = TCP displacement obtained by solving the linearised statics K0 dq = J^T F
+        independently; C is symmetric. With gravity and payload (K0 != K) """
+        p = set_A()
+        C = static_compliance(Q, p)
+        _, K0 = linearized_matrices(Q, p)
+        J = tcp_jacobian(Q, p)
+        F = np.array([3.0, -7.0])
+        assert C @ F == pytest.approx(J @ np.linalg.solve(K0, J.T @ F), rel=1e-12)
+        assert C == pytest.approx(C.T, rel=1e-12)
+
+    def test_T14_compliance_closed_form_without_gravity():
+        """ g = 0: K0 = K diagonal, so C = J1 J1^T / k1 + J2 J2^T / k2 (J_i = column i of J) """
+        p = make_arm(k1=4e4, k2=1.5e4)
+        J = tcp_jacobian(Q, p)
+        C_ref = np.outer(J[:, 0], J[:, 0]) / p.k1 + np.outer(J[:, 1], J[:, 1]) / p.k2
+        assert static_compliance(Q, p) == pytest.approx(C_ref, rel=1e-12)
+
+    def test_T15_ellipse_stretched_arm():
+        """ Stretched arm (det J = 0): the TCP cannot move along the arm, so the smallest compliance
+        is zero and the most compliant direction is perpendicular to the arm """
+        p = set_A()
+        q1 = np.radians(30.0)
+        c_max, c_min, angle = compliance_ellipse(static_compliance([q1, 0.0], p))
+        assert c_max > 0
+        assert c_min < 1e-9 * c_max
+        assert abs(np.cos(angle - q1)) < 1e-6
+
+    def test_T16_joint_damping_proportional():
+        """ D = (2 zeta / w1) K (g = 0, exact): zeta_1 = zeta and zeta_2 = zeta w2 / w1;
+        the original arm is unchanged """
+        p0 = make_arm()
+        p = with_joint_damping(p0, 0.02, Q)
+        assert p0.d1 == 0.0 and p0.d2 == 0.0
+        f, phi = modal_analysis(Q, p)
+        assert modal_damping(f, phi, p, "joint") == pytest.approx([0.02, 0.02 * f[1] / f[0]],
+                                                                  rel=1e-10)
+
+    def test_T17_modal_damping_options():
+        """ 'modal': the same zeta for every mode; missing zeta or unknown model -> ValueError """
+        p = make_arm()
+        f, phi = modal_analysis(Q, p)
+        assert modal_damping(f, phi, p, "modal", 0.03) == pytest.approx([0.03, 0.03])
+        assert modal_damping(f, phi, p, "joint") == pytest.approx([0.0, 0.0])  # d1 = d2 = 0
+        with pytest.raises(ValueError):
+            modal_damping(f, phi, p, "modal")
+        with pytest.raises(ValueError):
+            modal_damping(f, phi, p, "rayleigh")

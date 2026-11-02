@@ -382,7 +382,8 @@ class TcpResponseTab(TabView):
             pn.Row(self.force_angle, self.force),
             pn.Row(self.scale, self.mult, self.play),
             title="Harmonic response", sizing_mode="stretch_width")
-        left = pn.Column(controls, self.arm.pane, self.info, width=560)
+        left = pn.Column(controls, self.arm.pane, self.info,
+                         self.export_card("tcp_response", self.arm), width=560)
         right = pn.Column(pn.pane.Bokeh(self.fig_sv),
                           pn.Row(*self.bode[:2], sizing_mode="stretch_width"),
                           pn.Row(*self.bode[2:], sizing_mode="stretch_width"),

@@ -14,11 +14,12 @@ from bokeh.palettes import Turbo256
 from bokeh.plotting import figure
 
 from n1.kinematics import inverse_kinematics
-from n1.metrics import tcp_displacement
+from n1.metrics import tcp_displacement, frf_point, frf_max_singular_value
 
 from .. import animation as anim
 from .. import compute
 from ..style import COLORS
+from .base import DataStore, export_card
 
 MODE_OPTIONS = {"Mode 1": 1, "Mode 2": 2, "Modes 1 + 2": 3, "Hammer replay": 4}
 SLOW_MOTION = [1, 2, 5, 10, 20, 50, 100]
@@ -27,6 +28,7 @@ ELLIPSE_SIZE = 0.12      # major axis of the drawn compliance ellipse / reach (a
 GAP_TOL = 1e-12
 HEAVY_PERIOD = 0.25      # s: table and hammer plots refresh at most 4x/s while a slider moves
 HAMMER_SAMPLES_PER_S = 500
+PROBE_FRF = (0.2, 80.0, 1000)    # Hz range and points of the probe FRF (as F07)
 
 
 # ----------------------------------------------------------------------------- arm figure
@@ -153,6 +155,7 @@ class ArmTab(pn.viewable.Viewer):
         self._moving_handle = False
         self.active = True
         self._dirty = False
+        self.data = DataStore()
         self._build_widgets()
         self.arm = ArmFigure("Current configuration", draggable=True)
         self.cmp = ArmFigure("Frozen configuration", size=400)
@@ -251,6 +254,14 @@ class ArmTab(pn.viewable.Viewer):
             self.cursors.append(cursor)
         self.h_probe.visible = False
         self.h_probe_pane = pn.pane.Bokeh(self.h_probe)
+        self.pf_src = ColumnDataSource({"f": [], "sv": []})
+        self.h_probe_frf = figure(title="FRF at the probe for a force at the TCP (largest singular value)",
+                                  x_axis_label="frequency [Hz]", y_axis_label="[µm/N]",
+                                  y_axis_type="log", height=190, sizing_mode="stretch_width",
+                                  tools="pan,wheel_zoom,box_zoom,reset,save", toolbar_location="above")
+        self.h_probe_frf.line("f", "sv", source=self.pf_src, color="black", line_width=1.5)
+        self.h_probe_frf.visible = False
+        self.h_probe_frf_pane = pn.pane.Bokeh(self.h_probe_frf)
 
     # ------------------------------------------------------------------ computation
 
@@ -415,6 +426,7 @@ class ArmTab(pn.viewable.Viewer):
                 fmt[c] = NumberFormatter(format="0.0")
             self.table.formatters = fmt
         self.table.value = df
+        self.data["mode_table"] = t
         mode = MODE_OPTIONS[self.mode.value]
         sel = [mode - 1] if mode in (1, 2) else []
         if self.table.selection != sel:
@@ -464,7 +476,17 @@ class ArmTab(pn.viewable.Viewer):
         self.h_src.data = {"t": t, "x": 1e3 * u[0], "y": 1e3 * u[1], "m1": modes_u[0],
                            "m2": modes_u[1], "px": pr[0], "py": pr[1]}
         # toggle the Bokeh figure only: changing the Panel pane visibility in a live session fails
-        self.h_probe.visible = self.arm.probe_index is not None
+        self.h_probe.visible = self.h_probe_frf.visible = self.arm.probe_index is not None
+        self.data["hammer_response"] = self.hammer_data
+        if self.arm.probe_index is not None:
+            n = anim.N_PER_LINK
+            i = self.arm.probe_index
+            link, length = (1, p.l1) if i < n else (2, p.l2)
+            s_probe = length * (i % n) / (n - 1)
+            freqs = np.linspace(*PROBE_FRF)
+            sv = frf_max_singular_value(frf_point(np.array(q), p, freqs, np.array(zetas), link, s_probe))
+            self.pf_src.data = {"f": freqs, "sv": 1e6 * sv}
+            self.data["probe_frf"] = pd.DataFrame({"f [Hz]": freqs, "max_sv [m/N]": sv})
         self.nl_src.data = {"t": [], "x": [], "y": []}
         warn = ""
         if self.state.damping_model == "modal":
@@ -567,6 +589,7 @@ class ArmTab(pn.viewable.Viewer):
         finally:
             self.nonlinear.loading = False
         self.nl_src.data = {"t": t, "x": 1e3 * u[0], "y": 1e3 * u[1]}
+        self.data["nonlinear_hammer"] = pd.DataFrame({"t [s]": t, "tcp_x [m]": u[0], "tcp_y [m]": u[1]})
         zetas = tuple(float(z) for z in compute.zetas(p, q, s.damping_model, s.zeta))
         _, alpha, _ = compute.hammer(p, q, impulse, zetas, t[-1], len(t))
         u_lin = anim.shape(p, q, alpha)["disp"][-1]
@@ -646,7 +669,9 @@ class ArmTab(pn.viewable.Viewer):
                          anim_card, hammer_card, disp_card, width=640)
         right = pn.Column(pn.pane.Markdown("#### Modes (click a row to animate it)"), self.table,
                           self.readout, pn.pane.Bokeh(self.h_tcp), pn.pane.Bokeh(self.h_modes),
-                          self.h_probe_pane, sizing_mode="stretch_width", min_width=420)
+                          self.h_probe_pane, self.h_probe_frf_pane,
+                          export_card(self.data, "arm_modes", self.arm),
+                          sizing_mode="stretch_width", min_width=420)
         return pn.Row(left, right, sizing_mode="stretch_width")
 
 

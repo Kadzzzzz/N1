@@ -13,6 +13,7 @@ import numpy as np
 import panel as pn
 from bokeh.models import HoverTool, Span
 
+from .. import export
 from ..style import COLORS
 
 HEAVY_PERIOD = 0.25     # s
@@ -53,7 +54,8 @@ class TabView(pn.viewable.Viewer):
         self.active = False
         self._dirty = True
         self._last_heavy = 0.0
-        self.data = {}
+        self.data = DataStore()
+        self._export = None
         state.param.watch(lambda e: self.refresh(), list(self.WATCH))
         state.param.watch(lambda e: self.refresh(force=True), "committed")
 
@@ -69,6 +71,11 @@ class TabView(pn.viewable.Viewer):
 
     def loading_panes(self):
         return []
+
+    def export_card(self, prefix, arm=None, title="Export"):
+        if self._export is None:
+            self._export = export_card(self.data, prefix, arm, title)
+        return self._export
 
     def set_active(self, active):
         self.active = active
@@ -116,3 +123,80 @@ def run_chain(n, step, progress=None, done=None):
     if progress is not None:
         progress.value, progress.visible = 0, True
     run_later(lambda: job(0))
+
+
+class DataStore(dict):
+    """dict of the DataFrames a view plots; notifies listeners when an entry changes."""
+
+    def __init__(self):
+        super().__init__()
+        self.listeners = []
+
+    def _notify(self):
+        for f in self.listeners:
+            f()
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self._notify()
+
+    def pop(self, key, *default):
+        out = super().pop(key, *default)
+        self._notify()
+        return out
+
+
+def export_card(data, prefix, arm=None, title="Export"):
+    """'Data (CSV)' and 'Figure' (matplotlib PNG / SVG / PDF via export.REGISTRY) for every view
+    of a tab, plus the animation (GIF, MP4 when ffmpeg exists) if an ArmFigure is given."""
+    w = pn.widgets
+    select = w.Select(label="Figure / data", options=sorted(data), width=230)
+    fmt = w.Select(label="Format", options=list(export.FORMATS), value="PNG", width=80)
+
+    def csv():
+        return export.csv_bytes(data[select.value]) if select.value in data else None
+
+    def fig():
+        if select.value not in data:
+            return None
+        return export.figure_bytes(select.value, data[select.value], fmt.value)
+    csv_btn = w.FileDownload(callback=csv, label="Data (CSV)", filename=f"{prefix}.csv", width=130,
+                             align="end", embed=False)
+    fig_btn = w.FileDownload(callback=fig, label="Figure", filename=f"{prefix}.png", width=110,
+                             align="end", embed=False)
+
+    def sync(*_):
+        names = sorted(data)
+        if select.options != names:
+            select.options = names
+        if select.value not in names and names:
+            select.value = names[0]
+        name = select.value or prefix
+        csv_btn.filename = f"{prefix}_{name}.csv"
+        fig_btn.filename = f"{prefix}_{name}.{export.FORMATS[fmt.value]}"
+        fig_btn.disabled = name in export.TABLES
+        csv_btn.disabled = select.value is None
+    data.listeners.append(sync)
+    select.param.watch(sync, "value")
+    fmt.param.watch(sync, "value")
+    sync()
+    items = [pn.Row(select, fmt, csv_btn, fig_btn)]
+    if arm is not None:
+        def reach():
+            return arm.fig.x_range.end / 1.15
+
+        def gif():
+            return None if arm.frames is None else export.animation_gif(arm.frames, reach(), arm.fig.title.text)
+        anim = [w.FileDownload(callback=gif, label="Animation (GIF)", filename=f"{prefix}_animation.gif",
+                               width=160, embed=False)]
+        if export.HAS_FFMPEG:
+            def mp4():
+                return None if arm.frames is None else export.animation_mp4(arm.frames, reach(),
+                                                                           arm.fig.title.text)
+            anim.append(w.FileDownload(callback=mp4, label="Animation (MP4)",
+                                       filename=f"{prefix}_animation.mp4", width=160, embed=False))
+        items.append(pn.Row(*anim))
+    items.append(pn.pane.Markdown("Figures: matplotlib, thesis style (`app/export.py` registry). "
+                                  "Each plot's toolbar also saves a PNG of the on-screen view.",
+                                  styles={"font-size": "0.8em"}))
+    return pn.Card(*items, title=title, collapsed=True, sizing_mode="stretch_width")

@@ -267,7 +267,7 @@ class ConfigurationTab(TabView):
             pn.pane.Markdown("#### Cartesian map (computed when a slider is released)"),
             self.map_pane,
             pn.pane.Markdown("#### Statistics over the swept space [Hz]"), self.stats,
-            sizing_mode="stretch_width")
+            self.export_card("configuration"), sizing_mode="stretch_width")
 
 
 def configuration_tab(state):

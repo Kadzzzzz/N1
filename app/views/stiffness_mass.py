@@ -232,7 +232,7 @@ class StiffnessMassTab(TabView):
                    pn.Column(pn.pane.Markdown("Normalised sensitivities (x/f)·∂f/∂x "
                                               "(NaN: parameter equal to zero)"), self.sens),
                    sizing_mode="stretch_width"),
-            sizing_mode="stretch_width")
+            self.export_card("stiffness_mass"), sizing_mode="stretch_width")
 
 
 def stiffness_mass_tab(state):

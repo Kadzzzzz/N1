@@ -337,7 +337,8 @@ class MotionTab(TabView):
         note = pn.pane.Markdown("Grey: rigid arm at the reference q_d(t); coloured: real arm, "
                                 "deviation × amplification, colour = true |dev| [mm]; green: TCP path.",
                                 styles={"font-size": "0.85em"})
-        left = pn.Column(setup, self.status, self.results, self.arm.pane, note, replay, width=560)
+        left = pn.Column(setup, self.status, self.results, self.arm.pane, note, replay,
+                         self.export_card("motion", self.arm), width=560)
         right = pn.Column(pn.pane.Bokeh(self.fig_dev), pn.pane.Bokeh(self.fig_ang),
                           pn.Row(pn.pane.Bokeh(self.fig_spec), pn.pane.Bokeh(self.fig_mod),
                                  sizing_mode="stretch_width"),

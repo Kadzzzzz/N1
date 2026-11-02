@@ -45,3 +45,17 @@ def strain_energy_share(phi: np.ndarray, p: ArmParams):
 
 
 
+
+def locked_joint_frequencies(q_eq: np.ndarray, p: ArmParams):
+    """Closed-form limits of the first natural frequency when one joint becomes rigid
+    (Spong 1987, k -> infinity), gravity stiffness included:
+        k1 -> inf (shoulder locked): f = sqrt(K0_22 / M0_22) / 2pi,  M0_22 = a3
+        k2 -> inf (elbow locked):    f = sqrt(K0_11 / M0_11) / 2pi,  M0_11 = a1 + 2 a2 cos q2
+    K0 = K + dG/dq(q_eq), M0 = M(q_eq). Returns (f_shoulder_locked, f_elbow_locked) [Hz];
+    NaN when the remaining 1-DOF system is unstable (K0_ii <= 0). With g = 0 they equal
+    metrics.effective_inertias f_lock2, f_lock1."""
+    M0, K0 = linearized_matrices(q_eq, p)
+    out = []
+    for i in (1, 0):
+        out.append(np.sqrt(K0[i, i] / M0[i, i]) / (2 * np.pi) if K0[i, i] > 0 else np.nan)
+    return tuple(out)

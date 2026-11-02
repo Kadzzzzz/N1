@@ -226,3 +226,24 @@ def test_TA17_arm_shape_time_history():
     assert disp.shape == (10, 2, 3)
     for k in range(3):
         assert disp[:, :, k] == pytest.approx(arm_shape(q, P, alpha[:, k], n=5)["disp"], abs=1e-18)
+
+
+# ----------------------------------------------------------------------------- locked joints
+
+@pytest.mark.parametrize("q", POSES)
+def test_TA18_locked_joint_frequencies(q):
+    """ Closed forms = limit of modal_analysis when k1 (resp. k2) -> infinity, with gravity """
+    from n1.modal import locked_joint_frequencies
+    f_sh, f_el = locked_joint_frequencies(q, P)
+    assert modal_analysis(q, P.with_(k1=1e12))[0][0] == pytest.approx(f_sh, rel=1e-6)
+    assert modal_analysis(q, P.with_(k2=1e12))[0][0] == pytest.approx(f_el, rel=1e-6)
+
+
+def test_TA19_locked_joint_frequencies_no_gravity():
+    """ g = 0: same as effective_inertias f_lock (sqrt(k_i / M_ii) / 2pi) """
+    from n1.modal import locked_joint_frequencies
+    from n1.metrics import effective_inertias
+    p = P.with_(g=0.0)
+    q = deg(20, 70)
+    e = effective_inertias(q, p)
+    assert locked_joint_frequencies(q, p) == pytest.approx((e["f_lock2"], e["f_lock1"]), rel=1e-12)

@@ -10,7 +10,8 @@ from n1.metrics import (modal_damping, static_compliance, compliance_ellipse,
                         hammer_response_linear, modal_coordinates, tornado, sensitivities,
                         frf_tcp, frf_max_singular_value, operating_deflection)
 from n1.dynamics import tcp_position
-from n1.simulate import free_vibration, hammer_velocity
+from n1.simulate import free_vibration, hammer_velocity, vibration_energy
+from n1.spectrum import response_frequencies
 from n1.motion import point_to_point, residual_vs_duration
 from n1.statics import motor_angles_for_equilibrium_pose
 from n1.metrics import mode_table as _mode_table
@@ -310,3 +311,26 @@ def residual_row(p, qA, qB, T, t_after, kind, band):
     """One row of motion.residual_vs_duration (one duration)."""
     return residual_vs_duration(p, np.array(qA), np.array(qB), [T], t_after=t_after, kind=kind,
                                 band=band)
+
+
+# ----------------------------------------------------------------------------- verification
+
+def undamped(p):
+    return p.with_(d1=0.0, d2=0.0)
+
+
+@lru_cache(maxsize=32)
+def fft_frequencies(p, q, impulse, t_end):
+    """Path A: free vibration of the undamped non-linear model after a blow, FFT frequencies."""
+    qa, p0 = np.array(q), undamped(p)
+    t, qq, _, _ = free_vibration(qa, p0, qd0=hammer_velocity(qa, p0, np.array(impulse)), t_end=t_end)
+    return response_frequencies(t, qq)
+
+
+@lru_cache(maxsize=4)
+def energy_check(p, q, impulse, t_end):
+    """Vibration energy H(t) - V(q_eq) of the undamped non-linear model after a blow [J]."""
+    qa, p0 = np.array(q), undamped(p)
+    t, qq, qd, theta = free_vibration(qa, p0, qd0=hammer_velocity(qa, p0, np.array(impulse)),
+                                      t_end=t_end)
+    return t, vibration_energy(qq, qd, theta, qa, p0)

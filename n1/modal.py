@@ -38,6 +38,25 @@ def modal_analysis(q_eq: np.ndarray, p: ArmParams):
     return f, phi
 
 
+def one_joint_frequency(k, J):
+    """Frequency of one elastic joint of stiffness k [N m/rad] driving the inertia J [kg m^2],
+    the other joint rigid: f = sqrt(k / J) / 2 pi [Hz]. Scalars or arrays.
+    For N1: f_sh = one_joint_frequency(k1, M11) (elbow rigid, only the shoulder is elastic),
+    f_el = one_joint_frequency(k2, M22) (shoulder rigid)."""
+    return np.sqrt(np.asarray(k, dtype=float) / np.asarray(J, dtype=float)) / (2 * np.pi)
+
+
+def dunkerley_bound(ratio):
+    """Lower bound of f1 / min(f_sh, f_el) as a function of ratio = f_el / f_sh.
+    Dunkerley (trace of K^-1 M): 1 / f1^2 <= 1 / f_sh^2 + 1 / f_el^2, hence
+        f1 / min(f_sh, f_el) >= 1 / sqrt(1 + min(ratio, 1 / ratio)^2).
+    The upper bound is 1 (Rayleigh quotient with the trial shapes (1, 0) and (0, 1)):
+        f1 <= min(f_sh, f_el).
+    Both bounds are exact for g = 0. The band is widest at ratio = 1 (bound 1 / sqrt(2))."""
+    ratio = np.asarray(ratio, dtype=float)
+    return 1.0 / np.sqrt(1.0 + np.minimum(ratio, 1.0 / ratio) ** 2)
+
+
 def tcp_mode_shape(q_eq: np.ndarray, phi: np.ndarray, p: ArmParams):
     """Mode shapes at the TCP, U = J phi [m/rad]: column r = direction and relative
     amplitude of the TCP motion in mode r."""

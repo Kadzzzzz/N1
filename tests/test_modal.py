@@ -10,7 +10,8 @@ from n1.params import ArmParams, set_A
 from n1.model import tcp_position, tcp_jacobian
 from n1.modal import (linearized_matrices, modal_analysis, tcp_mode_shape, strain_energy_share,
                       static_compliance, compliance_ellipse, with_joint_damping, modal_damping,
-                      frf_tcp, hammer_response, kinetic_energy_share)
+                      frf_tcp, hammer_response, kinetic_energy_share, one_joint_frequency,
+                      dunkerley_bound)
 from n1.simulate import free_vibration, hammer_velocity
 
 
@@ -325,3 +326,34 @@ def test_T24_kinetic_energy_share_absent_body():
     shares = kinetic_energy_share(Q, phi, p)
     assert shares["elbow"] == pytest.approx([0.0, 0.0], abs=1e-15)
     assert shares["wrist"] == pytest.approx([0.0, 0.0], abs=1e-15)
+
+
+# ---------------------------------------------------------------------------
+# one_joint_frequency, dunkerley_bound
+# ---------------------------------------------------------------------------
+
+def test_T25_one_joint_frequency():
+    """ f = sqrt(k / J) / 2 pi, scalars and arrays; equals f1 of an arm whose elbow cannot
+    deform (k2 huge), no gravity, J = M11 """
+    assert one_joint_frequency(4 * np.pi ** 2, 1.0) == pytest.approx(1.0)
+    assert one_joint_frequency([1e4, 4e4], 2.0) == pytest.approx(
+        [np.sqrt(1e4 / 2) / (2 * np.pi), np.sqrt(4e4 / 2) / (2 * np.pi)])
+    p = set_A(g=0.0, k2=1e12)
+    q = np.radians([0.0, 60.0])
+    f, _ = modal_analysis(q, p)
+    M0, _ = linearized_matrices(q, p)
+    assert f[0] == pytest.approx(one_joint_frequency(p.k1, M0[0, 0]), rel=1e-6)
+
+
+def test_T26_dunkerley_bound_values():
+    """ 1 / sqrt(2) when both one-joint frequencies are equal, symmetric in ratio <-> 1 / ratio,
+    -> 1 when one joint is much softer, and equal to Dunkerley's 1 / sqrt(1/f_sh^2 + 1/f_el^2)
+    divided by min(f_sh, f_el) """
+    assert dunkerley_bound(1.0) == pytest.approx(1 / np.sqrt(2))
+    r = np.array([0.1, 0.5, 2.0, 7.0])
+    assert dunkerley_bound(r) == pytest.approx(dunkerley_bound(1 / r))
+    assert dunkerley_bound(1e-4) == pytest.approx(1.0, abs=1e-8)
+    f_sh, f_el = 5.0, 5.0 * r
+    dunkerley = 1 / np.sqrt(1 / f_sh ** 2 + 1 / f_el ** 2)
+    assert dunkerley / np.minimum(f_sh, f_el) == pytest.approx(dunkerley_bound(f_el / f_sh))
+

@@ -8,8 +8,9 @@ import pytest
 
 from n1.params import set_A
 from n1.model import tcp_position, mass_matrix, motor_angles_for_equilibrium_pose
-from n1.modal import modal_analysis, static_compliance, compliance_ellipse, kinetic_energy_share
-from n1.sweeps import scale_links, scale_joints, evaluate, sweep
+from n1.modal import (modal_analysis, static_compliance, compliance_ellipse, kinetic_energy_share,
+                      dunkerley_bound)
+from n1.sweeps import scale_links, scale_joints, evaluate, sweep, relative_to
 
 
 def deg(*angles):
@@ -68,6 +69,9 @@ def test_T4_evaluate_columns_match_functions():
         (c_max, c_min, np.degrees(angle)))
     assert row["e11"] + row["e21"] == pytest.approx(1.0)
     assert row["k1"] == p.k1 and row["m_P"] == p.m_P          # parameters are stored
+    M = mass_matrix(q, p)
+    assert row["f_sh"] == pytest.approx(np.sqrt(p.k1 / M[0, 0]) / (2 * np.pi), rel=1e-12)
+    assert row["f_el"] == pytest.approx(np.sqrt(p.k2 / M[1, 1]) / (2 * np.pi), rel=1e-12)
     M = mass_matrix(q, p)
     assert (row["M11"], row["M12"], row["M22"]) == pytest.approx((M[0, 0], M[0, 1], M[1, 1]))
     assert np.hypot(row["x_elbow"], row["y_elbow"]) == pytest.approx(p.l1)
@@ -159,3 +163,56 @@ def test_T14_mass_and_stiffness_factors_together():
     df = sweep(set_A(), mass_factor=[0.8, 1.0], stiffness_factor=[0.9, 1.0, 1.1])
     assert len(df) == 6
     assert set(df.mass_factor) == {0.8, 1.0} and set(df.stiffness_factor) == {0.9, 1.0, 1.1}
+
+
+# ---------------------------------------------------------------------------
+# One-joint frequencies: f1 between its Rayleigh and Dunkerley bounds
+# ---------------------------------------------------------------------------
+
+def test_T15_first_mode_between_bounds_without_gravity():
+    """ g = 0: min(f_sh, f_el) * dunkerley_bound(f_el / f_sh) <= f1 <= min(f_sh, f_el),
+    over poses, payloads and stiffness ratios (both sides of the band) """
+    df = sweep(set_A(g=0.0), q2=np.linspace(-150, 150, 13), m_P=[0, 8, 16], k2=[2e3, 1e4, 5e4])
+    low = np.minimum(df.f_sh, df.f_el)
+    ratio = df.f_el / df.f_sh
+    assert np.all(df.f1 <= low * (1 + 1e-12))
+    assert np.all(df.f1 >= low * dunkerley_bound(ratio) * (1 - 1e-12))
+    assert ratio.min() < 1 < ratio.max()                     # both sides of the band covered
+
+
+# ---------------------------------------------------------------------------
+# relative_to
+# ---------------------------------------------------------------------------
+
+def test_T16_relative_to():
+    """ Division by the value on the reference row: 1 on that row, the plain ratio elsewhere """
+    df = sweep(set_A(), mass_factor=[0.8, 1.0], stiffness_factor=[0.9, 1.0, 1.1])
+    rel = relative_to(df, "f1", {"mass_factor": 1.0, "stiffness_factor": 1.0})
+    nominal = df[(df.mass_factor == 1.0) & (df.stiffness_factor == 1.0)].f1.iloc[0]
+    assert rel.to_numpy() == pytest.approx(df.f1.to_numpy() / nominal, rel=1e-15)
+    assert rel[(df.mass_factor == 1.0) & (df.stiffness_factor == 1.0)].iloc[0] == 1.0
+    assert rel.index.equals(df.index)
+
+
+def test_T17_relative_to_by_group():
+    """ by: one reference row per group (here per payload), each group divided by its own """
+    df = sweep(set_A(), mass_factor=[0.8, 1.0], stiffness_factor=[0.9, 1.0], m_P=[0, 16])
+    rel = relative_to(df, "f1", {"mass_factor": 1.0, "stiffness_factor": 1.0}, by="m_P")
+    for m in (0, 16):
+        sub = df[df.m_P == m]
+        nominal = sub[(sub.mass_factor == 1.0) & (sub.stiffness_factor == 1.0)].f1.iloc[0]
+        assert rel[sub.index].to_numpy() == pytest.approx(sub.f1.to_numpy() / nominal, rel=1e-15)
+
+
+def test_T18_relative_to_matches_with_tolerance_and_reports_missing_reference():
+    """ Values from linspace are matched with np.isclose; a missing reference row is a clear error """
+    df = sweep(set_A(), stiffness_factor=np.linspace(0.8, 1.2, 41))      # 1.0 not exact in float
+    rel = relative_to(df, "f1", {"stiffness_factor": 1.0})
+    assert np.isclose(rel, 1.0).sum() == 1
+    with pytest.raises(ValueError, match="0 rows match"):
+        relative_to(df[df.stiffness_factor > 1.05], "f1", {"stiffness_factor": 1.0})
+    df2 = sweep(set_A(), mass_factor=[0.8, 1.0], m_P=[0, 16])
+    with pytest.raises(ValueError, match="m_P = 16"):
+        relative_to(df2[~((df2.m_P == 16) & (df2.mass_factor == 1.0))], "f1",
+                    {"mass_factor": 1.0}, by="m_P")
+

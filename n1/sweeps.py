@@ -20,7 +20,8 @@ import pandas as pd
 from n1.params import ArmParams
 from n1.model import mass_matrix, joint_positions, static_deflection
 from n1.modal import (modal_analysis, tcp_mode_shape, strain_energy_share,
-                      kinetic_energy_share, static_compliance, compliance_ellipse)
+                      kinetic_energy_share, static_compliance, compliance_ellipse,
+                      one_joint_frequency)
 
 N_MODES = 2
 N_JOINTS = 2
@@ -55,6 +56,9 @@ def evaluate(p: ArmParams, q, extra=None):
       x_elbow, y_elbow, x_tcp, y_tcp          elbow and TCP positions, base at (0, 0) [m]
       M11, M12, M22                           mass matrix M(q); Mii = inertia seen by joint i
                                               when the other joint is locked [kg m^2]
+      f_sh, f_el                              one-joint frequencies [Hz]: sqrt(k1 / M11) / 2 pi
+                                              (elbow rigid), sqrt(k2 / M22) / 2 pi (shoulder
+                                              rigid); bounds of f1, see modal.dunkerley_bound
       dq1_static, dq2_static                  static joint deflection q - theta [rad]
       sag_x, sag_y                            TCP(q) - TCP(theta): flexible vs rigid arm [m]
       stable                                  False if K0 is not positive definite (buckling)
@@ -73,6 +77,8 @@ def evaluate(p: ArmParams, q, extra=None):
     row["x_tcp"], row["y_tcp"] = tcp
     M = mass_matrix(q, p)
     row["M11"], row["M12"], row["M22"] = M[0, 0], M[0, 1], M[1, 1]
+    row["f_sh"] = one_joint_frequency(p.k1, M[0, 0])
+    row["f_el"] = one_joint_frequency(p.k2, M[1, 1])
 
     # statics
     dq = static_deflection(q, p)
@@ -137,3 +143,28 @@ def sweep(p: ArmParams, q1=0.0, q2=90.0, extra=None, **ranges):
         row.update(factors)                                # e.g. row["mass_factor"] = 0.8
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+# =============================================================================
+# 4. Post-processing
+# =============================================================================
+
+def relative_to(df, column, reference, by=None):
+    """column divided by its value on the reference row -> Series aligned with df.
+    reference: {column: value} identifying the row, matched with np.isclose, e.g.
+        relative_to(df, "f1", {"mass_factor": 1.0, "stiffness_factor": 1.0}, by="m_P")
+    gives f1 / f1 of the nominal design. by: the reference row is looked up in each group
+    of this column (e.g. one nominal row per payload). Raises ValueError if a group has no
+    reference row, or more than one."""
+    groups = [(None, df)] if by is None else df.groupby(by)
+    out = pd.Series(np.nan, index=df.index, dtype=float)
+    for value, sub in groups:
+        match = np.ones(len(sub), dtype=bool)
+        for name, target in reference.items():
+            match &= np.isclose(sub[name].to_numpy(dtype=float), target)
+        where = "" if by is None else f" in the group {by} = {value}"
+        if match.sum() != 1:
+            raise ValueError(f"relative_to: {match.sum()} rows match {reference}{where}, "
+                             "exactly one expected")
+        out.loc[sub.index] = sub[column].to_numpy() / sub.loc[match, column].iloc[0]
+    return out

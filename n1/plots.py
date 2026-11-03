@@ -28,6 +28,9 @@ from matplotlib.patches import Ellipse, Patch
 from matplotlib.ticker import FuncFormatter, NullFormatter
 from matplotlib.tri import Triangulation
 
+from n1.modal import one_joint_frequency, dunkerley_bound
+from n1.sweeps import relative_to
+
 
 # =============================================================================
 # 0. Style, labels, helpers
@@ -179,7 +182,7 @@ def inertia_collapse(df, mode=1, joint=1, ax=None, colorbar=True):
         fig = ax.figure
     J_line = np.geomspace(J.min() / 1.1, J.max() * 1.1, 200)
     for k in np.unique(df[f"k{joint}"]):
-        ax.plot(J_line, np.sqrt(k / J_line) / (2 * np.pi), "--", color="0.35", lw=1.5,
+        ax.plot(J_line, one_joint_frequency(k, J_line), "--", color="0.35", lw=1.5,
                 label=rf"$\sqrt{{k_{joint}/M_{{{joint}{joint}}}}}\,/\,2\pi$, $k_{joint}$ = {k:g}")
     points = ax.scatter(J, f, c=e, cmap="viridis", vmin=0.0, vmax=1.0, s=22,
                         edgecolors="white", linewidths=0.4, zorder=3)
@@ -210,8 +213,7 @@ def first_mode_bounds(df, ax=None):
                                     -> y >= 1 / sqrt(1 + min(x, 1/x)^2)
     The band is narrowest when one joint is much softer than the other (one-joint law exact)
     and widest when both one-joint frequencies are equal (x = 1): the joints are coupled."""
-    f_sh = np.sqrt(df["k1"] / df["M11"]) / (2 * np.pi)
-    f_el = np.sqrt(df["k2"] / df["M22"]) / (2 * np.pi)
+    f_sh, f_el = df["f_sh"], df["f_el"]                  # columns of sweeps.evaluate
     x = (f_el / f_sh).to_numpy()
     y = (df["f1"] / np.minimum(f_sh, f_el)).to_numpy()
     if ax is None:
@@ -219,7 +221,7 @@ def first_mode_bounds(df, ax=None):
     else:
         fig = ax.figure
     x_line = np.geomspace(min(x.min(), 0.5) / 1.2, max(x.max(), 2.0) * 1.2, 300)
-    lower = 1.0 / np.sqrt(1.0 + np.minimum(x_line, 1.0 / x_line) ** 2)
+    lower = dunkerley_bound(x_line)
     ax.fill_between(x_line, lower, 1.0, color="0.92", zorder=0, label="admissible band")
     ax.plot(x_line, np.ones_like(x_line), "--", color="0.35", lw=1.5, label="Rayleigh (upper)")
     ax.plot(x_line, lower, ":", color="0.35", lw=1.5, label="Dunkerley (lower)")
@@ -330,12 +332,11 @@ def iso_frequency(df, x="mass_factor", y="stiffness_factor", f="f1", by=None,
     joint stiffness factor). Black line: designs with the same f as the nominal one.
     mark_x (e.g. 0.8 for -20 % link mass): reads on that line the stiffness factor that
     keeps f, i.e. how much stiffness the mass reduction 'pays for'."""
+    # f / f nominal, one nominal row per panel (ValueError if the grid misses it)
+    relative = relative_to(df, f, {x: ref[0], y: ref[1]}, by=by)
     fig, panels = _panels(df, by)
     for title, sub, ax in panels:
-        nominal = sub[np.isclose(sub[x], ref[0]) & np.isclose(sub[y], ref[1])]
-        if nominal.empty:
-            raise ValueError(f"iso_frequency: the grid must contain {x} = {ref[0]}, {y} = {ref[1]}")
-        ratio = sub[f].to_numpy() / nominal[f].iloc[0]
+        ratio = relative.loc[sub.index].to_numpy()
         tri = _triangulation(sub[x], sub[y])
         filled = ax.tricontourf(tri, ratio, levels=np.linspace(0.8, 1.2, 17), cmap="RdBu",
                                 norm=TwoSlopeNorm(vcenter=1.0, vmin=0.8, vmax=1.2),
@@ -348,7 +349,7 @@ def iso_frequency(df, x="mass_factor", y="stiffness_factor", f="f1", by=None,
         ax.annotate("nominal", ref, xytext=(6, 6), textcoords="offset points", fontsize=8)
         if mark_x is not None:
             line = sub[np.isclose(sub[x], mark_x)].sort_values(y)
-            r = line[f].to_numpy() / nominal[f].iloc[0]
+            r = relative.loc[line.index].to_numpy()
             y_same = np.interp(1.0, r, line[y].to_numpy())  # r increases with stiffness
             bottom = sub[y].min()
             ax.plot([mark_x, mark_x], [bottom, y_same], ":", color="k", lw=1)
@@ -395,8 +396,7 @@ def stiffness_curves(df, by="m_P", ax=None):
     colors = plt.cm.viridis(np.linspace(0.85, 0.0, len(groups))) if by else ["k"]
     for (value, sub), color in zip(groups, colors):
         sub = sub.assign(ratio=sub["k2"] / sub["k1"]).sort_values("ratio")
-        f_sh = np.sqrt(sub["k1"] / sub["M11"]) / (2 * np.pi)
-        f_el = np.sqrt(sub["k2"] / sub["M22"]) / (2 * np.pi)
+        f_sh, f_el = sub["f_sh"], sub["f_el"]             # columns of sweeps.evaluate
         ax.plot(sub["ratio"], f_sh, ":", color=color, lw=1.2)
         ax.plot(sub["ratio"], f_el, ":", color=color, lw=1.2)
         ax.plot(sub["ratio"], sub["f1"], "-", color=color)

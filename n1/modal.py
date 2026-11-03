@@ -11,7 +11,9 @@ from n1.params import ArmParams
 from n1.model import mass_matrix, gravity_stiffness, tcp_jacobian
 
 
-# Modes
+# =============================================================================
+# 1. Modes
+# =============================================================================
 
 def linearized_matrices(q_eq: np.ndarray, p: ArmParams):
     """M0 = M(q_eq) and K0 = K + dG/dq(q_eq) (joint stiffness + gravity stiffness)."""
@@ -81,7 +83,9 @@ def kinetic_energy_share(q_eq, phi: np.ndarray, p: ArmParams):
     return shares
 
 
-# Static compliance
+# =============================================================================
+# 2. Static compliance
+# =============================================================================
 
 def static_compliance(q_eq, p: ArmParams):
     """Static compliance at the TCP, C = J K0^-1 J^T [m/N] (Busch et al. 2022 eq. 4;
@@ -100,7 +104,9 @@ def compliance_ellipse(C):
     return values[1], max(values[0], 0.0), float(np.arctan2(v[1], v[0]))
 
 
-# Damping
+# =============================================================================
+# 3. Damping
+# =============================================================================
 
 def with_joint_damping(p: ArmParams, zeta: float, q_ref):
     """Joint dampers proportional to the stiffness, d_i = 2 zeta k_i / omega_1(q_ref)
@@ -127,7 +133,9 @@ def modal_damping(f, phi, p: ArmParams, model: str = "joint", zeta: float = None
     raise ValueError(f"modal_damping: unknown model {model!r} ('joint' or 'modal')")
 
 
-# Responses
+# =============================================================================
+# 4. Responses
+# =============================================================================
 
 def frf_tcp(q_eq, p: ArmParams, freqs, zetas):
     """Receptance at the TCP by modal superposition (Mousavi et al. 2018 eq. 6-7):

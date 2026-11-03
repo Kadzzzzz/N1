@@ -3,6 +3,8 @@
 1. Time integration: free vibration, hammer blow (cross-check of modal.py, path B).
 2. Frequency extraction from time signals (FFT).
 3. Point-to-point motion and residual vibration.
+4. Validity of the linearised model: frequencies measured on the non-linear model at large
+   amplitude or while the arm moves, to compare with modal.py.
 """
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -12,9 +14,12 @@ from n1.params import ArmParams
 from n1.model import (rhs, constant_motors, total_energy, potential_energy, mass_matrix,
                       tcp_jacobian, tcp_position, gravity_vector, gravity_stiffness,
                       motor_angles_for_equilibrium_pose)
+from n1.modal import modal_analysis
 
 
-# Time integration
+# =============================================================================
+# 1. Time integration
+# =============================================================================
 
 def simulate(x0, p: ArmParams, motors, t_end, fs=1000.0, rtol=1e-10, atol=1e-12):
     """Generic integrator (DOP853) of x' = rhs(t, x), x = [q, q'], motors(t) -> (theta, theta').
@@ -64,7 +69,9 @@ def vibration_energy(q, qd, theta, q_eq, p: ArmParams):
     return H - V_eq
 
 
-# Frequency extraction (FFT)
+# =============================================================================
+# 2. Frequency extraction (FFT)
+# =============================================================================
 # Method: remove the mean -> Hann window (limits leakage, Harris 1978) -> zero-padding
 # (finer grid, NOT better resolution 1/T) -> peak detection in dB -> parabolic
 # interpolation in dB (Smith, Spectral Audio Signal Processing).
@@ -120,7 +127,9 @@ def response_frequencies(t, q, n_modes=2, pad=8):
     return f
 
 
-# Point-to-point motion
+# =============================================================================
+# 3. Point-to-point motion
+# =============================================================================
 # Link-side reference q_d(t) = qA + s(t/T) (qB - qA), septic profile s (Hubert et al. 2025a
 # use a 7th-order polynomial). Motor command with quasi-static gravity compensation
 # theta_d = q_d + K^-1 G(q_d) (De Luca & Book eq. 13.19): the springs are deformed by
@@ -192,3 +201,42 @@ def point_to_point(p: ArmParams, qA, qB, T, t_after=2.0, fs=1000.0, band=5e-4,
     return {"t": t, "q": q, "qd": qd, "q_ref": q_ref, "deviation": deviation,
             "residual": float(norm[t >= T].max()),
             "settling_time": settling_time(t, norm, T, band)}
+
+
+# =============================================================================
+# 4. Validity of the linearised model (path A vs path B)
+# =============================================================================
+# modal.py linearises in the vibration alpha = q - q_eq (not in q: the pose can be any angle)
+# and freezes the configuration. Two assumptions, one test each:
+#   small vibration  -> nonlinear_frequencies with a growing initial amplitude
+#   arm at rest      -> rotating_frequencies with a growing shoulder speed
+
+def nonlinear_frequencies(q_eq, p: ArmParams, alpha0=None, qd0=None, t_end=5.0, n_modes=2):
+    """Path A: natural frequencies [Hz] measured on the full non-linear model, from a free
+    vibration started at q_eq + alpha0 with velocity qd0 (motors locked), then FFT.
+    Compare with modal_analysis(q_eq, p) (path B)."""
+    t, q, _, _ = free_vibration(q_eq, p, alpha0=alpha0, qd0=qd0, t_end=t_end)
+    return response_frequencies(t, q, n_modes=n_modes)
+
+
+def rotating_frequencies(q2, p: ArmParams, omega, t_end=8.0, kick=0.02):
+    """Frequencies [Hz] of the small vibrations of the arm while the shoulder motor turns at
+    the constant speed omega [rad/s] and the elbow angle stays at q2 [rad] (path A).
+    Needs g = 0: then the frozen-configuration frequencies (path B, modal_analysis at (0, q2))
+    do not depend on q1, so any difference comes from the motion itself (Coriolis and
+    centrifugal terms). Steady rotation q1 = omega t needs the elbow motor offset
+    theta2 = q2 + a2 sin(q2) omega^2 / k2, which balances the centrifugal torque.
+    kick: initial velocity [rad/s] along phi_1 + phi_2, to excite both modes."""
+    if p.g != 0.0:
+        raise ValueError("rotating_frequencies: use g = 0 (gravity would also change f with q1)")
+    _, a2, _ = p.inertia_coeffs
+    theta2 = q2 + a2 * np.sin(q2) * omega ** 2 / p.k2
+
+    def motors(t):
+        return np.array([omega * t, theta2]), np.array([omega, 0.0])
+
+    _, phi = modal_analysis(np.array([0.0, q2]), p)
+    x0 = np.concatenate([[0.0, q2], [omega, 0.0] + kick * (phi[:, 0] + phi[:, 1])])
+    t, q, _ = simulate(x0, p, motors, t_end)
+    alpha = np.vstack([q[0] - omega * t, q[1] - q2])      # vibration about the steady rotation
+    return response_frequencies(t, alpha)

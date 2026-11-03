@@ -95,3 +95,35 @@ def test_T8_parity_and_save(tmp_path, df_q2):
         assert (tmp_path / f"parity.{ext}").exists()
     assert path.endswith(".png")
     assert len(pd.read_csv(tmp_path / "parity.csv")) == len(df)
+
+
+
+def test_T9_first_mode_bounds(df_q2):
+    """ One point per row; g = 0: every point inside the Rayleigh / Dunkerley band """
+    df = sweep(set_A(g=0.0), q2=np.linspace(-150, 150, 13), m_P=[0, 8, 16])
+    fig = plots.first_mode_bounds(df)
+    assert len(fig.axes[0].collections[-1].get_offsets()) == len(df)
+    f_sh = np.sqrt(df.k1 / df.M11) / (2 * np.pi)
+    f_el = np.sqrt(df.k2 / df.M22) / (2 * np.pi)
+    assert np.all(df.f1 <= np.minimum(f_sh, f_el) * (1 + 1e-12))
+    assert np.all(df.f1 >= 1 / np.sqrt(1 / f_sh ** 2 + 1 / f_el ** 2) * (1 - 1e-12))
+
+
+def test_T10_colormap_missing_values_and_log_axis():
+    """ Buckled points (f1 = NaN) are marked, not plotted; log y axis on request """
+    df = sweep(set_A(), q1=[0, 45, 90], q2=0.0, stiffness_factor=[0.01, 0.1, 1.0, 10.0])
+    assert df.f1.isna().any()
+    fig = plots.colormap(df, "q1_deg", "k1", "f1", logy=True)
+    ax = fig.axes[0]
+    assert ax.get_yscale() == "log"
+    assert len(ax.collections[-1].get_offsets()) == df.f1.isna().sum()
+
+
+def test_T11_validity_curves():
+    """ One curve per label + the threshold line; log axes """
+    df = pd.DataFrame({"config": ["a"] * 3 + ["b"] * 3, "x": [1, 3, 10] * 2,
+                       "error": [1e-6, 1e-5, 1e-4, 2e-6, 2e-5, 0.0]})
+    fig = plots.validity(df, "x", "error", by="config", band=(1, 3), band_label="real")
+    ax = fig.axes[0]
+    assert len(ax.lines) == 3                                  # 2 curves + threshold
+    assert ax.get_xscale() == "log" and ax.get_yscale() == "log"

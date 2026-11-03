@@ -1,14 +1,12 @@
-"""N1 study: computes the data of each figure with sweep() and draws it with n1.plots.
-Run: python main.py   (figures + CSV written to results/, then shown)."""
-import time
-
+"""N1 study, path B (linearised modal analysis): computes the data of each figure with sweep()
+and draws it with n1.plots. Run: python main.py (~5 s; figures + CSV in results/, then shown).
+The validity of path B against the non-linear model (path A) is checked in verification.py."""
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
 from n1.params import set_A
 from n1.sweeps import sweep
-from n1.simulate import free_vibration, hammer_velocity, response_frequencies
 from n1 import plots
 
 plots.use_style()
@@ -21,16 +19,20 @@ df_q2 = sweep(p, q2=Q2, m_P=PAYLOADS)
 fig = plots.lines(df_q2, "q2_deg", ["f1", "f2"], by="m_P", ylabel="natural frequency [Hz]")
 plots.save(fig, "F1_frequencies_vs_elbow_angle", df_q2)
 
-# F2 - same data, frequency vs inertia seen by the joint
+# F2a - same data, frequency vs inertia seen by the shoulder (one-joint law)
 fig = plots.inertia_collapse(df_q2, mode=1, joint=1)
-plots.save(fig, "F2_mode1_vs_shoulder_inertia", df_q2)
+plots.save(fig, "F2a_mode1_vs_shoulder_inertia", df_q2)
 
-# F3 - energy budget of mode 1 at three representative elbow angles (nominal payload)
+# F2b - same data, f1 between its Rayleigh (upper) and Dunkerley (lower) bounds
+fig = plots.first_mode_bounds(df_q2)
+plots.save(fig, "F2b_mode1_bounds", df_q2)
+
+# F3a - energy budget of mode 1 at three representative elbow angles (nominal payload)
 df_rep = sweep(p, q2=[0, 90, 150])
 fig = plots.energy_budget(df_rep, mode=1, label_column="q2_deg")
 plots.save(fig, "F3a_energy_budget_mode1", df_rep)
 
-# F3 - which joint governs mode 1, over elbow angle x payload (0.5 = boundary)
+# F3b - which joint governs mode 1, over elbow angle x payload (0.5 = boundary)
 df_map = sweep(p, q2=Q2, m_P=np.linspace(0, 16, 17))
 fig = plots.colormap(df_map, "q2_deg", "m_P", "e11", contours=[0.5], cmap="PuOr",
                      vmin=0, vmax=1, zlabel="shoulder share of the strain energy of mode 1 [-]")
@@ -49,22 +51,16 @@ arms = pd.concat([sweep(p, q1=a, q2=b) for a, b in poses], ignore_index=True)
 fig = plots.workspace(df_ws, f="f1", arms=arms)
 plots.save(fig, "F5_workspace_f1", df_ws)
 
-
-# V1 - path A (hammer blow, non-linear simulation + FFT) vs path B (modal analysis).
-# Diagonal blow: a vertical one misses mode 2 near q2 = +-25 deg, where its TCP motion is
-# horizontal (Uy2 ~ 0), exactly like an impact test at a node.
-def fft_frequencies(arm, q):
-    blow = hammer_velocity(q, arm, [0.7, -0.7])
-    t, q_t, _, _ = free_vibration(q, arm, qd0=blow, t_end=5.0)
-    f = response_frequencies(t, q_t)
-    return {"f1_fft": f[0], "f2_fft": f[1]}
-
-
-start = time.perf_counter()
-df_ab = sweep(p, q2=np.linspace(-150, 150, 13), extra=fft_frequencies)
-print(f"V1: {len(df_ab)} simulations in {time.perf_counter() - start:.1f} s")
-fig = plots.parity(df_ab, [("f1", "f1_fft"), ("f2", "f2_fft")], names=["mode 1", "mode 2"],
-                   xlabel="modal analysis (path B) [Hz]", ylabel="simulation + FFT (path A) [Hz]")
-plots.save(fig, "V1_path_A_vs_B", df_ab)
+# G1 - effect of gravity on f1, stretched arm (q2 = 0), 16 kg, over shoulder angle x stiffness.
+# Below ~2e3 N m/rad the static deflection exceeds 0.1 rad: unrealistic for a robot, shown
+# only to see the trend towards buckling (q1 > 0: arm pointing up).
+grid = dict(q1=np.linspace(-90, 90, 37), q2=0.0, stiffness_factor=np.geomspace(0.01, 10, 31))
+df_g = sweep(p, **grid)                          # k1 = k2 from 100 to 1e5 N m/rad
+df_0 = sweep(p.with_(g=0.0), **grid)             # same grid, same row order, no gravity
+df_g["f1_gravity_ratio"] = df_g["f1"] / df_0["f1"]
+fig = plots.colormap(df_g, "q1_deg", "k1", "f1_gravity_ratio", cmap="RdBu", center=1.0,
+                     vmin=0.5, vmax=1.5, contours=[0.9, 0.99, 1.01, 1.1], logy=True,
+                     zlabel=r"$f_1$ with gravity / $f_1$ without gravity [-]")
+plots.save(fig, "G1_gravity_effect", df_g)
 
 plt.show()

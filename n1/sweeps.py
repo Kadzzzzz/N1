@@ -26,8 +26,9 @@ N_MODES = 2
 N_JOINTS = 2
 
 
-
-# Arm modifications
+# =============================================================================
+# 1. Arm modifications
+# =============================================================================
 
 def scale_links(p: ArmParams, factor):
     """Same geometry, link masses AND inertias multiplied by factor (lighter structure,
@@ -42,7 +43,9 @@ def scale_joints(p: ArmParams, factor):
     return p.with_(k1=factor * p.k1, k2=factor * p.k2, d1=factor * p.d1, d2=factor * p.d2)
 
 
-# One point
+# =============================================================================
+# 2. One point
+# =============================================================================
 
 def evaluate(p: ArmParams, q, extra=None):
     """Statics + modal analysis of arm p at the equilibrium pose q [rad] -> flat dict.
@@ -104,7 +107,9 @@ def evaluate(p: ArmParams, q, extra=None):
     return row
 
 
-# Sweep
+# =============================================================================
+# 3. Sweep
+# =============================================================================
 
 FACTORS = {"mass_factor": scale_links, "stiffness_factor": scale_joints}
 

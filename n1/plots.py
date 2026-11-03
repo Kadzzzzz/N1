@@ -7,11 +7,14 @@ Each function returns the matplotlib Figure; save() writes it (PNG + PDF) with i
 
     F1  lines            f1, f2 vs elbow angle, one curve per payload
     F2  inertia_collapse f vs inertia seen by a joint, against f = sqrt(k / J) / 2 pi
+        first_mode_bounds f1 between its Dunkerley (lower) and Rayleigh (upper) bounds
     F3  energy_budget    where each mode stores its strain (joints) and kinetic (bodies) energy
-        colormap         any quantity over two parameters (e.g. dominant joint over q2 x payload)
+        colormap         any quantity over two parameters (e.g. dominant joint over q2 x payload,
+                         gravity effect over q1 x stiffness)
     F4  iso_frequency    mass / stiffness exchange: which stiffness keeps f1 when links get lighter
     F5  workspace        f1 map over the TCP positions + arm, compliance ellipses, mode direction
     V1  parity           two computations of the same quantity (path A vs B, later N1 vs N2)
+    V2-3 validity        error of path B vs a dimensionless amplitude or speed, with a threshold
 """
 import os
 
@@ -156,7 +159,7 @@ def lines(df, x, y, by=None, ax=None, ylabel=None, title=None):
 # 2. Frequency vs inertia (F2)
 # =============================================================================
 
-def inertia_collapse(df, mode=1, joint=1, ax=None):
+def inertia_collapse(df, mode=1, joint=1, ax=None, colorbar=True):
     """f_mode vs the inertia M_jj seen by joint j (log-log), coloured by the share of the
     strain energy of the mode stored in that joint (e_j,mode). Dashed line: one-joint law
     f = sqrt(k_j / M_jj) / 2 pi (other joint rigid). Points with e close to 1 sit on it;
@@ -185,9 +188,51 @@ def inertia_collapse(df, mode=1, joint=1, ax=None):
     ax.set_xlabel(label(f"M{joint}{joint}"))
     ax.set_ylabel(label(f"f{mode}"))
     ax.set_title(f"Mode {mode} vs inertia seen by the {JOINT_NAMES[joint]}")
-    bar = fig.colorbar(points, ax=ax)
-    bar.set_label(f"{JOINT_NAMES[joint]} share of the strain energy of mode {mode} [-]")
+    if colorbar:
+        bar = fig.colorbar(points, ax=ax)
+        bar.set_label(f"{JOINT_NAMES[joint]} share of the strain energy of mode {mode} [-]")
     ax.legend(loc="upper right")
+    fig.tight_layout()
+    return fig
+
+
+def first_mode_bounds(df, ax=None):
+    """f1 against the two one-joint frequencies f_sh = sqrt(k1 / M11) / 2 pi (elbow rigid) and
+    f_el = sqrt(k2 / M22) / 2 pi (shoulder rigid). x = f_el / f_sh (log), y = f1 / min(f_sh, f_el).
+    Two classical bounds, exact for g = 0, close every point in:
+      Rayleigh (trial shapes (1, 0) and (0, 1)):  f1 <= min(f_sh, f_el)            -> y <= 1
+      Dunkerley (trace of K^-1 M):  1 / f1^2 <= 1 / f_sh^2 + 1 / f_el^2
+                                    -> y >= 1 / sqrt(1 + min(x, 1/x)^2)
+    The band is narrowest when one joint is much softer than the other (one-joint law exact)
+    and widest when both one-joint frequencies are equal (x = 1): the joints are coupled."""
+    f_sh = np.sqrt(df["k1"] / df["M11"]) / (2 * np.pi)
+    f_el = np.sqrt(df["k2"] / df["M22"]) / (2 * np.pi)
+    x = (f_el / f_sh).to_numpy()
+    y = (df["f1"] / np.minimum(f_sh, f_el)).to_numpy()
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(6.6, 4.4))
+    else:
+        fig = ax.figure
+    x_line = np.geomspace(min(x.min(), 0.5) / 1.2, max(x.max(), 2.0) * 1.2, 300)
+    lower = 1.0 / np.sqrt(1.0 + np.minimum(x_line, 1.0 / x_line) ** 2)
+    ax.fill_between(x_line, lower, 1.0, color="0.92", zorder=0, label="admissible band")
+    ax.plot(x_line, np.ones_like(x_line), "--", color="0.35", lw=1.5, label="Rayleigh (upper)")
+    ax.plot(x_line, lower, ":", color="0.35", lw=1.5, label="Dunkerley (lower)")
+    points = ax.scatter(x, y, c=df["e11"], cmap="viridis", vmin=0.0, vmax=1.0, s=22,
+                        edgecolors="white", linewidths=0.4, zorder=3)
+    ax.axvline(1.0, color="0.6", lw=0.8)
+    ax.text(1.03, 0.715, "equal one-joint\nfrequencies", fontsize=8, color="0.35", va="bottom")
+    ax.set_xscale("log")
+    plain = FuncFormatter(lambda v, _: f"{v:g}")
+    ax.xaxis.set_major_formatter(plain)
+    ax.xaxis.set_minor_formatter(plain)
+    ax.set_ylim(0.68, 1.03)
+    ax.set_xlabel(r"$f_{el}/f_{sh}$ (elbow-only over shoulder-only frequency) [-]")
+    ax.set_ylabel(r"$f_1 / \min(f_{sh}, f_{el})$ [-]")
+    ax.set_title("First mode between its two classical bounds")
+    bar = fig.colorbar(points, ax=ax)
+    bar.set_label("shoulder share of the strain energy of mode 1 [-]")
+    ax.legend(loc="lower left", fontsize=8)
     fig.tight_layout()
     return fig
 
@@ -235,20 +280,32 @@ def energy_budget(df, mode=1, label_column=None):
 
 
 def colormap(df, x, y, z, by=None, levels=21, contours=None, cmap="viridis",
-             vmin=None, vmax=None, zlabel=None):
+             vmin=None, vmax=None, zlabel=None, center=None, logy=False):
     """Filled colour map of z over the (x, y) plane, one panel per value of `by`, with one
     shared colour scale. contours: list of z values drawn as labelled black lines
-    (e.g. [0.5] for the boundary between shoulder- and elbow-dominated zones)."""
+    (e.g. [0.5] for the boundary between shoulder- and elbow-dominated zones).
+    center: value at the middle of a diverging colormap (e.g. 1.0 for a ratio).
+    logy: logarithmic y axis (e.g. for a stiffness). Points where z is NaN (e.g. buckling,
+    no modes) are left blank and marked with grey crosses."""
     vmin = df[z].min() if vmin is None else vmin
     vmax = df[z].max() if vmax is None else vmax
+    norm = None if center is None else TwoSlopeNorm(vcenter=center, vmin=vmin, vmax=vmax)
     fig, panels = _panels(df, by)
     for title, sub, ax in panels:
-        tri = _triangulation(sub[x], sub[y])
-        filled = ax.tricontourf(tri, sub[z], levels=np.linspace(vmin, vmax, levels),
-                                cmap=cmap, extend=_extend(sub[z], vmin, vmax))
+        missing = sub[z].isna()
+        valid = sub[~missing]
+        tri = _triangulation(valid[x], valid[y])
+        filled = ax.tricontourf(tri, valid[z], levels=np.linspace(vmin, vmax, levels),
+                                cmap=cmap, norm=norm, extend=_extend(valid[z], vmin, vmax))
         if contours is not None:
-            drawn = ax.tricontour(tri, sub[z], levels=contours, colors="k", linewidths=1.2)
+            drawn = ax.tricontour(tri, valid[z], levels=contours, colors="k", linewidths=1.2)
             ax.clabel(drawn, fmt="%g", fontsize=8)
+        if missing.any():
+            ax.scatter(sub.loc[missing, x], sub.loc[missing, y], marker="x", s=12,
+                       color="0.55", linewidths=0.8, label="no stable equilibrium (buckling)")
+            ax.legend(loc="upper left", fontsize=8, frameon=True)
+        if logy:
+            ax.set_yscale("log")
         ax.set_xlabel(label(x))
         ax.set_title(title)
         ax.grid(False)
@@ -377,6 +434,39 @@ def parity(df, pairs, xlabel="reference [Hz]", ylabel="check [Hz]", names=None):
     right.set_xlabel(xlabel)
     right.set_ylabel("relative error [-]")
     right.legend()
+    fig.tight_layout()
+    return fig
+
+
+def validity(df, x, y, by, threshold=0.01, band=None, band_label=None,
+             xlabel=None, ylabel="relative error of path B [-]", title=None):
+    """Error of the linearised model (path B) against path A, as a function of a quantity
+    that measures how far one is from its assumptions (vibration amplitude, speed ratio...).
+    Log-log, one curve per value of `by` (numbers or text labels), a dashed line at the
+    accepted error `threshold`, and optionally a grey band `band = (x_min, x_max)` showing
+    the range met in practice (e.g. the speeds a real cobot reaches)."""
+    fig, ax = plt.subplots(figsize=(6.8, 4.4))
+    if band is not None:
+        ax.axvspan(*band, color="0.92", zorder=0, label=band_label)
+    groups = list(df.groupby(by, sort=False))
+    colors = plt.cm.viridis(np.linspace(0.0, 0.85, len(groups)))
+    markers = ["o", "s", "^", "D", "v", "P"]
+    for i, ((value, sub), color) in enumerate(zip(groups, colors)):
+        sub = sub.sort_values(x)
+        name = value if isinstance(value, str) else _value_text(by, value)
+        ax.plot(sub[x], np.clip(sub[y], 1e-9, None), marker=markers[i % len(markers)],
+                color=color, ms=5, label=name)
+    ax.axhline(threshold, color="#c8553d", ls="--", lw=1.5, label=f"{threshold:.0%} error")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xticks(np.unique(df[x]))                    # ticks at the computed values only
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    ax.set_xlabel(xlabel or label(x))
+    ax.set_ylabel(ylabel)
+    if title:
+        ax.set_title(title)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8)
     fig.tight_layout()
     return fig
 

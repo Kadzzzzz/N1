@@ -12,7 +12,8 @@ from n1.model import mass_matrix, tcp_jacobian, motor_angles_for_equilibrium_pos
 from n1.modal import modal_analysis, linearized_matrices, with_joint_damping
 from n1.simulate import (simulate, free_vibration, hammer_velocity, vibration_energy,
                          amplitude_spectrum, peak_frequencies, response_frequencies,
-                         septic, joint_profile, motor_command, settling_time, point_to_point)
+                         septic, joint_profile, motor_command, settling_time, point_to_point,
+                         nonlinear_frequencies, rotating_frequencies)
 
 
 def make_arm(**changes):
@@ -271,3 +272,45 @@ def test_T21_settling_time_definition():
     dev = np.where(t < 1.3, 1.0, 0.0)
     assert settling_time(t, dev, 1.0, 0.5) == pytest.approx(0.3, abs=0.011)
     assert np.isnan(settling_time(t, np.ones_like(t), 1.0, 0.5))
+
+
+
+# ---------------------------------------------------------------------------
+# Validity of the linearised model
+# ---------------------------------------------------------------------------
+
+def test_T22_nonlinear_frequencies_small_amplitude():
+    """ Small vibration (1 mrad on each mode): path A = path B to 1e-5 """
+    p = make_arm()
+    f, phi = modal_analysis(Q_EQ, p)
+    fA = nonlinear_frequencies(Q_EQ, p, qd0=0.02 * (phi[:, 0] + phi[:, 1]))
+    assert fA == pytest.approx(f, rel=1e-5)
+
+
+def test_T23_nonlinear_frequencies_error_grows_with_amplitude():
+    """ Larger vibration -> larger error (non-linear terms ~ amplitude^2), still small at 0.1 rad """
+    p = make_arm()
+    f, phi = modal_analysis(Q_EQ, p)
+    errors = [abs(nonlinear_frequencies(Q_EQ, p, alpha0=a * phi[:, 0], n_modes=1)[0] / f[0] - 1)
+              for a in (0.03, 0.3)]
+    assert errors[1] > 10 * errors[0]
+    assert errors[1] < 0.05
+
+
+def test_T24_rotating_frequencies():
+    """ g = 0: slow rotation -> frozen-configuration frequencies; the error grows like
+    (omega / omega_1)^2 (x4 when the speed doubles, within 30 %) """
+    p = make_arm(g=0.0)
+    q2 = np.radians(90.0)
+    f, _ = modal_analysis(np.array([0.0, q2]), p)
+    w1 = 2 * np.pi * f[0]
+    slow = rotating_frequencies(q2, p, 0.01 * w1)
+    assert slow == pytest.approx(f, rel=1e-4)
+    e1 = abs(rotating_frequencies(q2, p, 0.1 * w1)[0] / f[0] - 1)
+    e2 = abs(rotating_frequencies(q2, p, 0.2 * w1)[0] / f[0] - 1)
+    assert 4 / 1.3 < e2 / e1 < 4 * 1.3
+
+
+def test_T25_rotating_frequencies_needs_no_gravity():
+    with pytest.raises(ValueError):
+        rotating_frequencies(np.radians(90.0), make_arm(), 1.0)

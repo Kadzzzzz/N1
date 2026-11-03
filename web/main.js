@@ -9,7 +9,7 @@
 
 import { call, onStatus, latestOnly, debounce } from "./python.js";
 import { buildForm, readValues, writeValues, showErrors, markChanged, format } from "./builder.js";
-import { initArmView, drawArm, setFrames, setPlaying, renderKpis } from "./armview.js";
+import { initArmView, drawArm, setPlaying, renderKpis, infoText } from "./armview.js";
 import { FIGURES } from "./figures.js";
 import { initTooltips, initToast, showError, downloadText, slug } from "./ui.js";
 
@@ -27,8 +27,10 @@ const state = {
   pose: { q1: 0, q2: 90 },
   mode: 1,
   amplitude: 4,             // [deg] largest joint swing of the animation
-  overlays: { ellipse: false, modeDirection: false, sag: false, sagScale: 20 },
+  overlays: { dimensions: true, ellipse: true, modeDirection: false, commanded: true, exaggeration: 20 },
   lastPose: null,           // last api.pose_state result
+  lastParams: null,         // arm of lastPose
+  lastAnim: null,           // last api.mode_frames result
   figuresReady: false,
   figure: FIGURES.F1,
 };
@@ -97,24 +99,26 @@ function applyReference(reference) {
   afterArmChange();
 }
 
-function onFieldChange() {
+// commit = false while a builder slider moves (arm view only), true on release or typing
+function onFieldChange(name, commit) {
   const values = readValues();
   if (Object.values(values).some((v) => v === null)) {      // a field is not a number
     setArmInvalid("Some fields are not numbers.");
     return;
   }
   state.params = { ...values, name: $("arm-name").value };
-  afterArmChange();
+  afterArmChange(commit);
 }
 
-function afterArmChange() {
+function afterArmChange(commit = true) {
   markChanged(state.reference.params);
   const ref = state.reference.params;
   const modified = Object.keys(ref).some((k) => k !== "name" && state.params[k] !== ref[k]);
   $("modified-dot").hidden = !modified;
   $("arm-title").textContent = state.params.name;
   refreshArmSoon();
-  if (state.figuresReady) runFigureSoon();
+  // figures are heavier: they re-run when a slider is released, not while it moves
+  if (state.figuresReady && commit) runFigureSoon();
 }
 
 function setArmInvalid(message) {
@@ -124,7 +128,8 @@ function setArmInvalid(message) {
   $("arm-message").hidden = false;
   $("kpis").innerHTML = "";
   $("derived").innerHTML = "";
-  setFrames([]);
+  $("arm-info").textContent = "";
+  draw();
 }
 
 function renderDerived(summary) {
@@ -159,12 +164,14 @@ const refreshArm = latestOnly(async () => {
 
     const { q1, q2 } = state.pose;
     const { result: pose, seconds: s2 } = await call("pose_state",
-      { params, q1_deg: q1, q2_deg: q2, sag_scale: state.overlays.sagScale });
-    state.lastPose = pose;
-    draw();
+      { params, q1_deg: q1, q2_deg: q2, exaggeration: state.overlays.exaggeration });
     const { result: anim, seconds: s3 } = await call("mode_frames",
       { params, q1_deg: q1, q2_deg: q2, mode: state.mode, amplitude_deg: state.amplitude });
-    setFrames(anim.frames);
+    // drawn once both are known, so that the arm never shows frames of the previous pose
+    state.lastPose = pose;
+    state.lastParams = params;
+    state.lastAnim = anim;
+    draw();
     // Python time of the three calls (the transfer adds a few ms)
     $("last-run").textContent = `arm view ${Math.round(1000 * (s1 + s2 + s3))} ms`;
   } catch (err) {
@@ -174,11 +181,35 @@ const refreshArm = latestOnly(async () => {
 });
 const refreshArmSoon = debounce(refreshArm, 50);
 
-// Redraws the arm from the last pose_state result (overlays only, no Python call)
+// Redraws the arm from the last results (overlay changes need no Python call)
 function draw() {
   if (!state.lastPose) return;
-  drawArm(state.lastPose, state.params, { ...state.overlays, mode: state.mode, invalid: !state.valid });
-  renderKpis($("kpis"), state.lastPose, state.mode);
+  const options = { ...state.overlays, mode: state.mode, amplitude: state.amplitude, invalid: !state.valid };
+  drawArm(state.lastPose, state.lastParams, options, state.valid ? state.lastAnim : null);
+  if (!state.valid) return;
+  renderKpis($("kpis"), state.lastPose);
+  $("arm-info").textContent = infoText(state.lastPose, options);
+}
+
+// Dragging the TCP: inverse kinematics on the current elbow branch, then a normal pose update
+const dragTcp = latestOnly(async (x, y) => {
+  if (!state.valid) return;
+  try {
+    const { result } = await call("pose_from_tcp",
+      { params: state.params, x, y, elbow_up: state.pose.q2 < 0 });
+    setPose(Number(result.q_deg[0].toFixed(1)), Number(result.q_deg[1].toFixed(1)));
+    await refreshArm();
+  } catch (err) {
+    showError(err.error, err.details);
+  }
+});
+
+function setPose(q1, q2) {
+  state.pose = { q1, q2 };
+  for (const [q, value] of [["q1", q1], ["q2", q2]]) {
+    $(q).value = value;
+    $(`${q}-slider`).value = value;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -273,17 +304,17 @@ $("amplitude").addEventListener("input", (e) => {
   state.amplitude = Number(e.target.value);
   refreshArmSoon();
 });
-$("show-ellipse").addEventListener("change", (e) => { state.overlays.ellipse = e.target.checked; draw(); });
-$("show-direction").addEventListener("change", (e) => { state.overlays.modeDirection = e.target.checked; draw(); });
-$("show-sag").addEventListener("change", (e) => { state.overlays.sag = e.target.checked; draw(); });
-$("sag-scale").addEventListener("change", (e) => {
-  const value = parseAngle(e.target.value);
-  if (value === null || value <= 0) {
-    e.target.value = state.overlays.sagScale;
-    return;
-  }
-  state.overlays.sagScale = value;
-  refreshArmSoon();
+for (const [id, key] of [["show-dimensions", "dimensions"], ["show-ellipse", "ellipse"],
+                         ["show-direction", "modeDirection"], ["show-commanded", "commanded"]]) {
+  $(id).addEventListener("change", (e) => {
+    state.overlays[key] = e.target.checked;
+    draw();
+  });
+}
+$("exaggeration").addEventListener("input", (e) => {
+  state.overlays.exaggeration = Number(e.target.value);
+  $("exaggeration-value").textContent = e.target.value;
+  refreshArmSoon();                        // the commanded pose depends on E: new pose_state
 });
 
 $("preset").addEventListener("change", (e) => {
@@ -344,4 +375,4 @@ document.addEventListener("keydown", (e) => {
 
 initTooltips();
 initToast();
-initArmView($("arm-svg"));
+initArmView($("arm-svg"), dragTcp);

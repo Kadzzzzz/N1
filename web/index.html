@@ -72,6 +72,7 @@
           <div class="arm-drawing"><svg id="arm-svg" role="img" aria-label="Drawing of the arm"></svg></div>
           <div id="kpis" class="kpis"></div>
         </div>
+        <div id="arm-info" class="arm-info"></div>
         <div class="arm-controls">
           <div class="pose">
             <label for="q1">q1</label>
@@ -92,11 +93,14 @@
             </button>
             <label class="inline" data-tip="Largest joint swing of the animation">amplitude
               <input id="amplitude" type="range" min="0.5" max="15" step="0.5" value="4"></label>
-            <label class="inline"><input id="show-ellipse" type="checkbox"> compliance ellipse</label>
+            <label class="inline"><input id="show-dimensions" type="checkbox" checked> link lengths</label>
+            <label class="inline"><input id="show-ellipse" type="checkbox" checked> compliance ellipse</label>
             <label class="inline"><input id="show-direction" type="checkbox"> mode direction</label>
-            <span class="inline"><label class="inline"><input id="show-sag" type="checkbox"> static sag ×</label>
-              <span class="numeric tiny"><input id="sag-scale" type="text" value="20" inputmode="decimal"
-                aria-label="Exaggeration of the static sag"></span></span>
+            <label class="inline" data-tip="Dashed arm: rigid arm at the motor angles θ, its distance to the real arm multiplied by E">
+              <input id="show-commanded" type="checkbox" checked> commanded θ, sag ×</label>
+            <input id="exaggeration" type="range" min="1" max="200" step="1" value="20" class="small-range"
+                   aria-label="Exaggeration E of the static sag">
+            <span id="exaggeration-value" class="muted small-text">20</span>
           </div>
         </div>
       </section>

@@ -11,6 +11,7 @@ from n1.params import set_A, set_B, ArmParams
 from n1.model import joint_positions, static_deflection
 from n1.modal import (modal_analysis, strain_energy_share, kinetic_energy_share,
                       static_compliance, compliance_ellipse)
+from n1.kinematics import arm_shape, point_on_link
 from n1.sweeps import sweep
 from web import api
 
@@ -100,12 +101,14 @@ def test_T6_pose_state_reference_frequencies():
 def test_T7_pose_state_matches_n1():
     """ Every quantity of pose_state against the n1 function that computes it """
     p, q = set_A(), deg(20, 120)
-    out = call("pose_state", params=p.to_dict(), q1_deg=20, q2_deg=120, sag_scale=10.0)
+    out = call("pose_state", params=p.to_dict(), q1_deg=20, q2_deg=120, exaggeration=10.0)
     f, phi = modal_analysis(q, p)
     dq = static_deflection(q, p)
     assert np.array(out["positions"]) == pytest.approx(joint_positions(q, p))
     assert np.array(out["rigid_positions"]) == pytest.approx(joint_positions(q - dq, p))
-    assert np.array(out["sag_positions"]) == pytest.approx(joint_positions(q + 9 * dq, p))
+    assert np.array(out["commanded_positions"]) == pytest.approx(joint_positions(q - 10 * dq, p))
+    assert out["com"][0] == pytest.approx(point_on_link(q, p, 1, p.lc1))
+    assert out["lengths"] == pytest.approx([p.l1, p.l2])
     assert out["deflection_deg"] == pytest.approx(np.degrees(dq))
     assert out["f"] == pytest.approx(f)
     assert np.array(out["phi"]) == pytest.approx(phi)
@@ -126,17 +129,50 @@ def test_T8_pose_state_buckling():
 
 
 def test_T9_mode_frames():
-    """ One period, starts at rest pose, largest joint swing = amplitude """
-    p = set_A()
+    """ One period, starts at rest, quarter period = rest + displacement of arm_shape for a
+    largest joint swing equal to the amplitude """
+    p, q = set_A(), deg(0, 90)
     out = call("mode_frames", params="A", q1_deg=0, q2_deg=90, mode=2, amplitude_deg=5.0,
-               n_frames=8)
-    f, phi = modal_analysis(deg(0, 90), p)
+               n_frames=8, n_per_link=11)
+    f, phi = modal_analysis(q, p)
+    shape = phi[:, 1] / np.max(np.abs(phi[:, 1]))
+    geom = arm_shape(q, p, np.radians(5.0) * shape, n=11)
     assert len(out["frames"]) == 8
     assert out["period"] == pytest.approx(1 / f[1])
-    assert np.array(out["frames"][0]) == pytest.approx(joint_positions(deg(0, 90), p))
-    shape = phi[:, 1] / np.max(np.abs(phi[:, 1]))
-    quarter = joint_positions(deg(0, 90) + np.radians(5.0) * shape, p)      # sin = 1
-    assert np.array(out["frames"][2]) == pytest.approx(quarter)
+    assert np.array(out["rest"]) == pytest.approx(geom["xy"])
+    assert np.array(out["frames"][0]) == pytest.approx(geom["xy"])
+    assert np.array(out["frames"][2]) == pytest.approx(geom["xy"] + geom["disp"])   # sin = 1
+    magnitude = np.linalg.norm(geom["disp"], axis=1)
+    assert out["max_displacement"] == pytest.approx(magnitude.max())
+    assert out["magnitude"] == pytest.approx(magnitude / magnitude.max())
+
+
+def test_T9b_mode_frames_buckling():
+    out = call("mode_frames", params=set_A(k1=10.0, k2=10.0).to_dict(), q1_deg=80, q2_deg=0,
+               mode=1, amplitude_deg=5.0)
+    assert out["frames"] == []
+
+
+def test_T9c_pose_from_tcp():
+    """ Inverse kinematics: the TCP of the returned pose is the requested point """
+    p = set_A()
+    target = (0.5, 0.3)
+    for elbow_up in (True, False):
+        out = call("pose_from_tcp", params="A", x=target[0], y=target[1], elbow_up=elbow_up)
+        assert out["reachable"]
+        q = np.radians(out["q_deg"])
+        assert joint_positions(q, p)[2] == pytest.approx(target)
+        assert (q[1] <= 0) == elbow_up
+    assert not call("pose_from_tcp", params="A", x=5.0, y=0.0, elbow_up=True)["reachable"]
+
+
+def test_T9d_cache():
+    """ Same arm and pose twice: second answer from the cache, identical """
+    api._pose_state.cache_clear()
+    first = call("pose_state", params="A", q1_deg=10, q2_deg=45)
+    second = call("pose_state", params=set_A().to_dict(), q1_deg=10, q2_deg=45)
+    assert first == second
+    assert api._pose_state.cache_info().hits == 1
 
 
 # ---------------------------------------------------------------------------

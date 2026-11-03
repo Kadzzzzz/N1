@@ -8,10 +8,15 @@ Loading is done in two stages so that the arm view is usable early in the browse
   - this module imports only n1.params, n1.model, n1.modal (numpy + scipy.linalg/optimize);
   - load_figures() imports n1.sweeps (pandas, ~4 s in the browser), called once after start-up;
   - n1.simulate (scipy.integrate + scipy.signal, ~3 s) will be imported on the first path-A run.
+
+Cache: ArmParams is frozen (hashable), so results are cached on (arm, pose, settings) with
+functools.lru_cache: going back to an arm or a pose already seen costs nothing. Cached results
+are JSON-ready dicts and are never modified after they are built.
 """
 import json
 import math
 import re
+from functools import lru_cache
 
 import numpy as np
 
@@ -19,6 +24,7 @@ from n1.params import ArmParams, PRESETS, preset
 from n1.model import joint_positions, static_deflection, mass_matrix
 from n1.modal import (modal_analysis, tcp_mode_shape, strain_energy_share,
                       kinetic_energy_share, static_compliance, compliance_ellipse)
+from n1.kinematics import inverse_kinematics, point_on_link, arm_shape
 
 
 # =============================================================================
@@ -37,6 +43,8 @@ def _arm(params):
 def _plain(value):
     """numpy scalar / array -> Python scalar / list; NaN and inf -> None (JSON has no NaN)."""
     if isinstance(value, np.ndarray):
+        if value.dtype.kind == "f" and np.isfinite(value).all():
+            return value.tolist()                         # fast path: nothing to replace
         return [_plain(v) for v in value.tolist()]
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
@@ -147,21 +155,29 @@ def check_arm(params):
 # Arm view
 # =============================================================================
 
-def pose_state(params, q1_deg, q2_deg, sag_scale=1.0):
+def pose_state(params, q1_deg, q2_deg, exaggeration=20.0):
     """Everything the arm view shows at the equilibrium pose q = (q1, q2) [deg].
-    sag_scale: exaggeration of the static deflection for the "sag" overlay (the arm drawn at
-    theta + sag_scale * (q - theta), theta = motor angles)."""
-    p = _arm(params)
+    exaggeration E: the commanded rigid pose is drawn at q + E (theta - q), theta = motor angles
+    (dashed arm "commanded theta (sag x E)")."""
+    return _pose_state(_arm(params), float(q1_deg), float(q2_deg), float(exaggeration))
+
+
+@lru_cache(maxsize=512)
+def _pose_state(p, q1_deg, q2_deg, exaggeration):
     q = np.radians([q1_deg, q2_deg])
     dq = static_deflection(q, p)                          # q - theta
     theta = q - dq
     positions = joint_positions(q, p)                     # base, elbow, TCP (3, 2)
     rigid = joint_positions(theta, p)                     # arm at the motor angles
+    com = [point_on_link(q, p, link, lc).tolist() if lc <= length else None
+           for link, lc, length in ((1, p.lc1, p.l1), (2, p.lc2, p.l2))]
     state = {
         "q_deg": [q1_deg, q2_deg],
         "positions": positions,
         "rigid_positions": rigid,
-        "sag_positions": joint_positions(theta + sag_scale * dq, p),
+        "commanded_positions": joint_positions(q - exaggeration * dq, p),
+        "com": com,                                       # centres of mass of the links (or None)
+        "lengths": [p.l1, p.l2],
         "deflection_deg": np.degrees(dq),
         "sag": positions[2] - rigid[2],                   # TCP(q) - TCP(theta) [m]
         "M": mass_matrix(q, p),
@@ -173,7 +189,6 @@ def pose_state(params, q1_deg, q2_deg, sag_scale=1.0):
     except RuntimeError:                                  # K0 not positive definite: buckling
         state["stable"] = False
         return _plain(state)
-    kin = kinetic_energy_share(q, phi, p)
     c_max, c_min, angle = compliance_ellipse(static_compliance(q, p))
     state.update({
         "stable": True,
@@ -181,17 +196,26 @@ def pose_state(params, q1_deg, q2_deg, sag_scale=1.0):
         "phi": phi,                                       # columns = modes
         "U": tcp_mode_shape(q, phi, p),                   # TCP mode shapes [m/rad], columns
         "strain_share": strain_energy_share(phi, p),      # [joint][mode]
-        "kinetic_share": kin,                             # body -> [mode]
+        "kinetic_share": kinetic_energy_share(q, phi, p), # body -> [mode]
         "compliance": {"C_max": c_max, "C_min": c_min, "angle_deg": np.degrees(angle)},
     })
     return _plain(state)
 
 
-def mode_frames(params, q1_deg, q2_deg, mode, amplitude_deg, n_frames=48):
-    """Positions of base, elbow and TCP over one period of mode `mode` (1 or 2):
-    q(t) = q + a phi_r sin(2 pi t / T), scaled so that the largest joint swing is amplitude_deg.
-    Returns {"frames": [[[x, y] x 3] x n_frames], "period": T [s]} (no frames if not stable)."""
-    p = _arm(params)
+def mode_frames(params, q1_deg, q2_deg, mode, amplitude_deg, n_frames=48, n_per_link=21):
+    """One period of mode `mode` (1 or 2), drawn as in FE post-processing: n_per_link points
+    per link (n1.kinematics.arm_shape), each moved by its linearised displacement
+    u(s) = J_s alpha, alpha = a phi_r sin(2 pi t / T), with a such that the largest joint
+    swing is amplitude_deg.
+    Returns {"rest": points (2n, 2), "frames": (n_frames, 2n, 2) [m],
+             "magnitude": |u| of each point / its largest value (colour of the links),
+             "max_displacement": largest |u| [m], "period": T [s]}; no frames if not stable."""
+    return _mode_frames(_arm(params), float(q1_deg), float(q2_deg), int(mode),
+                        float(amplitude_deg), int(n_frames), int(n_per_link))
+
+
+@lru_cache(maxsize=256)
+def _mode_frames(p, q1_deg, q2_deg, mode, amplitude_deg, n_frames, n_per_link):
     q = np.radians([q1_deg, q2_deg])
     try:
         f, phi = modal_analysis(q, p)
@@ -199,9 +223,23 @@ def mode_frames(params, q1_deg, q2_deg, mode, amplitude_deg, n_frames=48):
         return {"frames": [], "period": None}
     shape = phi[:, mode - 1] / np.max(np.abs(phi[:, mode - 1]))
     swing = np.radians(amplitude_deg) * shape
+    geom = arm_shape(q, p, swing, n=n_per_link)           # xy (2n, 2), disp (2n, 2) [m]
+    magnitude = np.linalg.norm(geom["disp"], axis=1)
+    largest = magnitude.max()
     phases = 2 * np.pi * np.arange(n_frames) / n_frames
-    frames = [joint_positions(q + np.sin(t) * swing, p) for t in phases]
-    return _plain({"frames": frames, "period": 1.0 / f[mode - 1]})
+    frames = geom["xy"] + np.sin(phases)[:, None, None] * geom["disp"]   # (n_frames, 2n, 2)
+    return _plain({"rest": geom["xy"], "frames": frames,
+                   "magnitude": magnitude / largest if largest > 0 else magnitude,
+                   "max_displacement": largest, "period": 1.0 / f[mode - 1],
+                   "n_per_link": n_per_link})
+
+
+def pose_from_tcp(params, x, y, elbow_up):
+    """Joint angles [deg] placing the TCP at (x, y) [m] (n1.kinematics.inverse_kinematics),
+    on the elbow-up (q2 <= 0) or elbow-down branch. Outside the reachable annulus, the TCP goes
+    to the nearest reachable point and reachable is False."""
+    q, reachable = inverse_kinematics((x, y), _arm(params), elbow_up=bool(elbow_up))
+    return {"q_deg": _plain(np.degrees(q)), "reachable": bool(reachable)}
 
 
 # =============================================================================
@@ -222,11 +260,18 @@ def load_figures():
 def run_figure(figure_id, params, settings):
     """Runs the sweep of one figure. M1: F1 only (all figures in M2).
     settings = {"q2": {"start", "stop", "num"}, "m_P": [...]}"""
+    p = _arm(params)
+    # ArmParams ignores its name when compared: the name is part of the key for the metadata
+    return _run_figure(figure_id, p, p.name, json.dumps(settings, sort_keys=True))
+
+
+@lru_cache(maxsize=32)
+def _run_figure(figure_id, p, name, settings_json):
     if _sweep is None:
         load_figures()
     if figure_id != "F1":
         raise ValueError(f"figure {figure_id!r} is not available yet")
-    p = _arm(params)
+    settings = json.loads(settings_json)
     q2 = settings["q2"]
     df = _sweep(p, q2=np.linspace(q2["start"], q2["stop"], int(q2["num"])), m_P=settings["m_P"])
     return _table(df, {"figure": figure_id, "arm": p.to_dict(), "settings": settings})
@@ -242,6 +287,7 @@ FUNCTIONS = {
     "check_arm": check_arm,
     "pose_state": pose_state,
     "mode_frames": mode_frames,
+    "pose_from_tcp": pose_from_tcp,
     "load_figures": load_figures,
     "run_figure": run_figure,
 }

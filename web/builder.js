@@ -8,7 +8,8 @@ const SLIDER_STEPS = 1000;
 const fields = new Map();      // field name -> {spec, input, slider, row, message}
 let onChange = () => {};
 
-// Builds the form in `container` from api.field_specs(); change(name) is called on every edit
+// Builds the form in `container` from api.field_specs(). change(name, commit) is called on every
+// edit: commit = false while a slider moves, true when it is released or a value is typed.
 export function buildForm(container, specs, change) {
   onChange = change;
   container.innerHTML = "";
@@ -50,13 +51,14 @@ function fieldRow(spec) {
     }
     setMessage(spec.name, "");
     slider.value = toSlider(spec, value);
-    onChange(spec.name);
+    onChange(spec.name, true);
   });
   slider.addEventListener("input", () => {
     input.value = String(fromSlider(spec, Number(slider.value)));
     setMessage(spec.name, "");
-    onChange(spec.name);
+    onChange(spec.name, false);
   });
+  slider.addEventListener("change", () => onChange(spec.name, true));     // released
   return row;
 }
 

@@ -127,3 +127,26 @@ def test_T11_validity_curves():
     ax = fig.axes[0]
     assert len(ax.lines) == 3                                  # 2 curves + threshold
     assert ax.get_xscale() == "log" and ax.get_yscale() == "log"
+
+
+
+def test_T12_stiffness_curves():
+    """ Per payload: f1, f2 and the two one-joint frequencies (4 lines) + the x = 1 line;
+    g = 0: f1 below both one-joint frequencies """
+    p = set_A(g=0.0)
+    df = sweep(p, k2=p.k1 * np.geomspace(0.1, 10, 9), m_P=[0, 16])
+    fig = plots.stiffness_curves(df, by="m_P")
+    assert len(fig.axes[0].lines) == 2 * 4 + 1
+    f_sh = np.sqrt(df.k1 / df.M11) / (2 * np.pi)
+    f_el = np.sqrt(df.k2 / df.M22) / (2 * np.pi)
+    assert np.all(df.f1 <= np.minimum(f_sh, f_el) * (1 + 1e-12))
+
+
+def test_T13_stiffness_map_and_log_lines():
+    """ Map on the (k1, k2) plane with boundary, box and nominal; lines() with a log x axis """
+    K = np.geomspace(1e3, 1e5, 7)
+    df = sweep(set_A(), k1=K, k2=K)
+    fig = plots.stiffness_map(df, nominal=(1e4, 1e4), box=(6e3, 1e5))
+    assert len(fig.axes) == 2                                  # panel + colour bar
+    fig = plots.lines(df[df.k1 == K[3]], "k2", "f1", logx=True)
+    assert fig.axes[0].get_xscale() == "log"

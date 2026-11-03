@@ -51,6 +51,17 @@ arms = pd.concat([sweep(p, q1=a, q2=b) for a, b in poses], ignore_index=True)
 fig = plots.workspace(df_ws, f="f1", arms=arms)
 plots.save(fig, "F5_workspace_f1", df_ws)
 
+# F6a - frequencies vs elbow / shoulder stiffness ratio (k1 nominal, q2 = 90 deg)
+df_k = sweep(p, k2=p.k1 * np.geomspace(0.05, 100, 61), m_P=[0, 8, 16])
+fig = plots.stiffness_curves(df_k, by="m_P")
+plots.save(fig, "F6a_frequencies_vs_stiffness_ratio", df_k)
+
+# F6b - f1 over the (k1, k2) plane, nominal payload, q2 = 90 deg; red square = cobot range
+K = np.geomspace(1e3, 1e6, 31)
+df_kk = sweep(p, k1=K, k2=K)
+fig = plots.stiffness_map(df_kk, f="f1", nominal=(p.k1, p.k2), box=(6e3, 1e5))
+plots.save(fig, "F6b_f1_over_k1_k2", df_kk)
+
 # G1 - effect of gravity on f1, stretched arm (q2 = 0), 16 kg, over shoulder angle x stiffness.
 # Below ~2e3 N m/rad the static deflection exceeds 0.1 rad: unrealistic for a robot, shown
 # only to see the trend towards buckling (q1 > 0: arm pointing up).

@@ -12,6 +12,8 @@ Each function returns the matplotlib Figure; save() writes it (PNG + PDF) with i
         colormap         any quantity over two parameters (e.g. dominant joint over q2 x payload,
                          gravity effect over q1 x stiffness)
     F4  iso_frequency    mass / stiffness exchange: which stiffness keeps f1 when links get lighter
+    F6  stiffness_curves f1, f2 vs k2 / k1, between the shoulder-only and elbow-only frequencies
+        stiffness_map    f over the (k1, k2) plane: which joint limits the frequency
     F5  workspace        f1 map over the TCP positions + arm, compliance ellipses, mode direction
     V1  parity           two computations of the same quantity (path A vs B, later N1 vs N2)
     V2-3 validity        error of path B vs a dimensionless amplitude or speed, with a threshold
@@ -20,7 +22,7 @@ import os
 
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.colors import TwoSlopeNorm
+from matplotlib.colors import LogNorm, TwoSlopeNorm
 from matplotlib.lines import Line2D
 from matplotlib.patches import Ellipse, Patch
 from matplotlib.ticker import FuncFormatter, NullFormatter
@@ -119,9 +121,10 @@ def _triangulation(x, y):
 # 1. Curves (F1)
 # =============================================================================
 
-def lines(df, x, y, by=None, ax=None, ylabel=None, title=None):
+def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False):
     """y (one column or a list) vs x, one curve per value of `by`.
     Colour = value of `by` (ordered colormap, light = small), line style = column of y.
+    logx: logarithmic x axis (e.g. for a stiffness).
     Example: lines(df, "q2_deg", ["f1", "f2"], by="m_P")."""
     ys = [y] if isinstance(y, str) else list(y)
     if ax is None:
@@ -135,6 +138,8 @@ def lines(df, x, y, by=None, ax=None, ylabel=None, title=None):
         sub = sub.sort_values(x)
         for column, style in zip(ys, styles):
             ax.plot(sub[x], sub[column], linestyle=style, color=color)
+    if logx:
+        ax.set_xscale("log")
     ax.set_xlabel(label(x))
     ax.set_ylabel(ylabel or label(ys[0]))
     if title:
@@ -358,6 +363,118 @@ def iso_frequency(df, x="mass_factor", y="stiffness_factor", f="f1", by=None,
     panels[0][2].set_ylabel(label(y))
     bar = fig.colorbar(filled, ax=[ax for _, _, ax in panels])
     bar.set_label(f"{f} / {f} nominal [-]")
+    return fig
+
+
+# =============================================================================
+# 4b. Joint stiffness (F6)
+# =============================================================================
+
+def _log_ticks(ax, axis):
+    """Ticks of a log10 coordinate written as 1e3, 1e4... (axis = 'x' or 'y')."""
+    target = ax.xaxis if axis == "x" else ax.yaxis
+    low, high = (ax.get_xlim() if axis == "x" else ax.get_ylim())
+    ticks = np.arange(np.ceil(low), np.floor(high) + 1)
+    getattr(ax, f"set_{axis}ticks")(ticks)
+    target.set_major_formatter(FuncFormatter(lambda v, _: f"1e{v:.0f}"))
+
+
+def stiffness_curves(df, by="m_P", ax=None):
+    """f1 (solid) and f2 (dashed) vs the stiffness ratio k2 / k1, k1 fixed, one colour per
+    value of `by`. Dotted lines: the two one-joint frequencies, f_sh = sqrt(k1 / M11) / 2 pi
+    (elbow rigid, horizontal) and f_el = sqrt(k2 / M22) / 2 pi (shoulder rigid, rising).
+    f1 stays below both (Rayleigh) and follows the smaller one: the softer joint limits f1,
+    and stiffening the other one stops paying once f1 has reached its plateau.
+    With g = 0, f / sqrt(k1) depends only on k2 / k1: this figure holds the whole joint
+    stiffness dependence, up to the common scale sqrt(k1) shown by F4."""
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(6.8, 4.4))
+    else:
+        fig = ax.figure
+    groups = [(None, df)] if by is None else list(df.groupby(by))
+    colors = plt.cm.viridis(np.linspace(0.85, 0.0, len(groups))) if by else ["k"]
+    for (value, sub), color in zip(groups, colors):
+        sub = sub.assign(ratio=sub["k2"] / sub["k1"]).sort_values("ratio")
+        f_sh = np.sqrt(sub["k1"] / sub["M11"]) / (2 * np.pi)
+        f_el = np.sqrt(sub["k2"] / sub["M22"]) / (2 * np.pi)
+        ax.plot(sub["ratio"], f_sh, ":", color=color, lw=1.2)
+        ax.plot(sub["ratio"], f_el, ":", color=color, lw=1.2)
+        ax.plot(sub["ratio"], sub["f1"], "-", color=color)
+        ax.plot(sub["ratio"], sub["f2"], "--", color=color)
+    ax.axvline(1.0, color="0.6", lw=0.8)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    plain = FuncFormatter(lambda v, _: f"{v:g}")
+    ax.xaxis.set_major_formatter(plain)
+    ax.yaxis.set_major_formatter(plain)
+    ax.yaxis.set_minor_formatter(NullFormatter())
+    f_all = np.concatenate([df["f1"], df["f2"]])
+    ax.set_ylim(f_all.min() / 1.3, f_all.max() * 1.3)
+    ax.set_xlabel(r"stiffness ratio $k_2 / k_1$ (elbow / shoulder) [-]")
+    ax.set_ylabel("natural frequency [Hz]")
+    k1 = df["k1"].iloc[0]
+    ax.set_title(f"Effect of the elbow stiffness, $k_1$ = {k1:g} N m/rad")
+    handles = []
+    if by is not None:
+        handles += [Line2D([], [], color=c, label=_value_text(by, v))
+                    for (v, _), c in zip(groups, colors)]
+        handles.append(Line2D([], [], color="none", label=" "))
+    handles += [Line2D([], [], color="0.3", ls="-", label=r"$f_1$"),
+                Line2D([], [], color="0.3", ls="--", label=r"$f_2$"),
+                Line2D([], [], color="0.3", ls=":", lw=1.2, label="one-joint frequencies")]
+    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def stiffness_map(df, f="f1", by=None, nominal=None, box=None, levels=None):
+    """f over the (k1, k2) plane in log-log, one panel per value of `by`. Labelled iso-f lines
+    are L-shaped: vertical where the shoulder limits f (only k1 matters), horizontal where the
+    elbow limits it. Dashed line: e11 = 0.5, the boundary between the two zones (needs the
+    e11 column). nominal = (k1, k2): marked point. box = (k_min, k_max): square of the joint
+    stiffnesses reported for cobots, drawn on both axes.
+    Computed on log10(k) so that the interpolation is even in the log plane; logarithmic
+    colour scale, since f varies like sqrt(k). levels: values of the iso-f lines [Hz]
+    (default: round values 1, 1.5, 2, 3, 5, 7, 10... inside the data range)."""
+    fig, panels = _panels(df, by, width=5.0, height=4.4)
+    vmin, vmax = df[f].min(), df[f].max()
+    if levels is None:
+        nice = [1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200]
+        levels = [v for v in nice if vmin < v < vmax]
+    for title, sub, ax in panels:
+        x, y = np.log10(sub["k1"].to_numpy()), np.log10(sub["k2"].to_numpy())
+        tri = _triangulation(x, y)
+        filled = ax.tricontourf(tri, sub[f], levels=np.geomspace(vmin, vmax, 21), cmap="viridis",
+                                norm=LogNorm(vmin=vmin, vmax=vmax))
+        lines_ = ax.tricontour(tri, sub[f], levels=levels, colors="white", linewidths=0.8)
+        ax.clabel(lines_, fmt=lambda v: f"{v:g} Hz", fontsize=7)
+        if "e11" in sub:
+            ax.tricontour(tri, sub["e11"], levels=[0.5], colors="k", linewidths=1.5,
+                          linestyles="--")
+        if box is not None:
+            lo, hi = np.log10(box)
+            ax.plot([lo, hi, hi, lo, lo], [lo, lo, hi, hi, lo], color="#c8553d", lw=1.2)
+        if nominal is not None:
+            ax.plot(*np.log10(nominal), "o", color="white", mec="k", ms=7, zorder=5)
+        ax.set_xlim(x.min(), x.max())
+        ax.set_ylim(y.min(), y.max())
+        _log_ticks(ax, "x")
+        _log_ticks(ax, "y")
+        ax.set_aspect("equal")
+        ax.set_xlabel(label("k1"))
+        ax.set_title(title)
+        ax.grid(False)
+    panels[0][2].set_ylabel(label("k2"))
+    handles = [Line2D([], [], color="k", ls="--", label="shoulder / elbow boundary (e11 = 0.5)")]
+    if box is not None:
+        handles.append(Line2D([], [], color="#c8553d", label="cobot joint stiffness range"))
+    if nominal is not None:
+        handles.append(Line2D([], [], marker="o", color="white", mec="k", ls="none", label="nominal arm"))
+    panels[0][2].legend(handles=handles, loc="lower right", fontsize=7, frameon=True)
+    bar = fig.colorbar(filled, ax=[ax for _, _, ax in panels], ticks=levels)
+    bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    bar.ax.yaxis.set_minor_formatter(NullFormatter())
+    bar.set_label(label(f))
     return fig
 
 

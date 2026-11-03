@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N1 Arm Explorer</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <!-- Plotly loads in parallel: the worker (Python) starts without waiting for it -->
+  <script id="plotly-js" src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@4.2.0/plotly.min.js" async></script>
+  <script src="main.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="app-title">N1 Arm Explorer</span>
+    <span class="muted">Arm: Set A (UR16e) · M0 feasibility page</span>
+  </header>
+  <div id="progress-line" class="progress-line"><div id="progress"></div></div>
+
+  <main class="content">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>F1 · How do f1 and f2 change with the elbow angle and the payload?</h2>
+        <button id="run-f1" class="btn primary" disabled>Run</button>
+      </div>
+      <div id="chart" class="chart"><p class="empty">The figure appears here once Python is ready.</p></div>
+      <div id="chart-meta" class="muted small">q2 −150…150° (61 points) · payload 0, 4, 8, 12, 16 kg</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Measurements</h2>
+        <button id="run-fv" class="btn" disabled>Time one free_vibration (t_end = 5 s)</button>
+      </div>
+      <ul id="log" class="log"></ul>
+    </section>
+  </main>
+
+  <footer class="statusbar"><span id="status">Loading Python</span></footer>
+</body>
+</html>

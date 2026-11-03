@@ -1,0 +1,97 @@
+""" Unit tests for n1/plots.py
+Figures cannot be checked by eye in a test: these tests check that every function runs on
+a real sweep, draws what it should (number of curves, panels, bars) and fails clearly
+on bad input. Look at the figures themselves with main.py
+"""
+
+import matplotlib
+matplotlib.use("Agg")                     # no window: figures are drawn in memory
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import pytest
+
+from n1.params import set_A
+from n1.sweeps import sweep
+from n1 import plots
+
+
+@pytest.fixture(autouse=True)
+def close_figures():
+    yield
+    plt.close("all")
+
+
+@pytest.fixture(scope="module")
+def df_q2():
+    return sweep(set_A(), q2=np.linspace(-150, 150, 13), m_P=[0, 8, 16])
+
+
+def test_T1_lines_one_curve_per_value_and_column(df_q2):
+    """ 3 payloads x 2 columns = 6 curves; colours follow the payload """
+    fig = plots.lines(df_q2, "q2_deg", ["f1", "f2"], by="m_P")
+    ax = fig.axes[0]
+    assert len(ax.lines) == 6
+    assert ax.lines[0].get_color() is not None
+    assert ax.get_xlabel() == plots.label("q2_deg")
+
+
+def test_T2_lines_single_curve(df_q2):
+    fig = plots.lines(df_q2[df_q2.m_P == 0], "q2_deg", "f1")
+    assert len(fig.axes[0].lines) == 1
+
+
+def test_T3_inertia_collapse_points_below_law(df_q2):
+    """ One point per row; g = 0: f1 <= sqrt(k1 / M11) / 2 pi (Rayleigh quotient with phi = (1, 0)) """
+    df = sweep(set_A(g=0.0), q2=np.linspace(-150, 150, 13), m_P=[0, 8, 16])
+    fig = plots.inertia_collapse(df, mode=1, joint=1)
+    assert len(fig.axes[0].collections[0].get_offsets()) == len(df)
+    assert np.all(df.f1 <= np.sqrt(df.k1 / df.M11) / (2 * np.pi) * (1 + 1e-12))
+
+
+def test_T4_energy_budget_bars():
+    """ One panel per configuration; set A has no actuator masses: 2 joints + 3 bodies = 5 bars """
+    df = sweep(set_A(), q2=[0, 90, 150])
+    fig = plots.energy_budget(df, mode=1, label_column="q2_deg")
+    panels = [ax for ax in fig.axes if ax.patches]
+    assert len(panels) == 3
+    assert len(panels[0].patches) == 5
+
+
+def test_T5_colormap_panels(df_q2):
+    """ One panel per value of by + one shared colour bar """
+    fig = plots.colormap(df_q2, "q2_deg", "m_P", "e11", contours=[0.5], vmin=0, vmax=1)
+    assert len(fig.axes) == 2                                  # one panel + colour bar
+    df = sweep(set_A(), q2=np.linspace(0, 150, 7), k1=[5e3, 1e4, 2e4], m_P=[0, 16])
+    fig = plots.colormap(df, "q2_deg", "k1", "f1", by="m_P")
+    assert len(fig.axes) == 3                                  # two panels + colour bar
+
+
+def test_T6_iso_frequency_needs_nominal():
+    """ The grid must contain the nominal design (1, 1); otherwise a clear error """
+    df = sweep(set_A(), mass_factor=[0.8, 1.0], stiffness_factor=[0.9, 1.0, 1.1])
+    fig = plots.iso_frequency(df, mark_x=0.8)
+    assert len(fig.axes) == 2
+    with pytest.raises(ValueError):
+        plots.iso_frequency(df[df.mass_factor == 0.8])
+
+
+def test_T7_workspace_with_arms():
+    """ Map + one ellipse per arm """
+    grid = sweep(set_A(), q1=np.linspace(-90, 90, 7), q2=np.linspace(0, 150, 7))
+    arms = pd.concat([sweep(set_A(), q1=a, q2=b) for a, b in [(0, 90), (45, 30)]])
+    fig = plots.workspace(grid, f="f1", arms=arms)
+    ax = fig.axes[0]
+    assert sum(type(p).__name__ == "Ellipse" for p in ax.patches) == 2
+
+
+def test_T8_parity_and_save(tmp_path, df_q2):
+    """ Parity of a column with itself: zero error is not plotted on log axes, no crash;
+    save writes PNG, PDF and CSV """
+    df = df_q2.assign(f1_check=df_q2.f1 * (1 + 1e-6))
+    fig = plots.parity(df, [("f1", "f1_check")])
+    path = plots.save(fig, "parity", df, folder=tmp_path)
+    for ext in ("png", "pdf", "csv"):
+        assert (tmp_path / f"parity.{ext}").exists()
+    assert path.endswith(".png")
+    assert len(pd.read_csv(tmp_path / "parity.csv")) == len(df)

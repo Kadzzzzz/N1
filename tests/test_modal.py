@@ -10,7 +10,7 @@ from n1.params import ArmParams, set_A
 from n1.model import tcp_position, tcp_jacobian
 from n1.modal import (linearized_matrices, modal_analysis, tcp_mode_shape, strain_energy_share,
                       static_compliance, compliance_ellipse, with_joint_damping, modal_damping,
-                      frf_tcp, hammer_response)
+                      frf_tcp, hammer_response, kinetic_energy_share)
 from n1.simulate import free_vibration, hammer_velocity
 
 
@@ -295,3 +295,33 @@ def test_T22_hammer_damped_envelope():
         envelope = np.abs(eta_dot0[r]) / omega_d[r] * np.exp(-zetas[r] * omega_r[r] * t)
         assert np.all(np.abs(eta[r]) <= envelope * (1 + 1e-9))
         assert np.max(np.abs(eta[r]) / envelope) > 0.999
+
+# ---------------------------------------------------------------------------
+# Kinetic energy share (figures F3)
+# ---------------------------------------------------------------------------
+
+def test_T23_kinetic_energy_share():
+    """ Shares of each mode sum to 1; with g = 0 the share of a body equals
+    -d ln(w^2) / d ln(s) when its mass and inertia are scaled by s (finite differences) """
+    p = set_A(g=0.0, m_B=1.0, I_B=0.01, m_C=0.5)
+    f, phi = modal_analysis(Q, p)
+    shares = kinetic_energy_share(Q, phi, p)
+    assert sum(shares.values()) == pytest.approx([1.0, 1.0], rel=1e-12)
+    h = 1e-6
+    for body, (m, I) in {"link1": ("m1", "Ic1"), "elbow": ("m_B", "I_B"),
+                         "payload": ("m_P", "I_P")}.items():
+        up = p.with_(**{m: getattr(p, m) * (1 + h), I: getattr(p, I) * (1 + h)})
+        down = p.with_(**{m: getattr(p, m) * (1 - h), I: getattr(p, I) * (1 - h)})
+        f_up, _ = modal_analysis(Q, up)
+        f_down, _ = modal_analysis(Q, down)
+        sensitivity = -(np.log(f_up ** 2) - np.log(f_down ** 2)) / (2 * h)
+        assert shares[body] == pytest.approx(sensitivity, rel=1e-6)
+
+
+def test_T24_kinetic_energy_share_absent_body():
+    """ A body with zero mass and inertia carries no kinetic energy """
+    p = set_A()                                   # m_B = m_C = 0 in set A
+    _, phi = modal_analysis(Q, p)
+    shares = kinetic_energy_share(Q, phi, p)
+    assert shares["elbow"] == pytest.approx([0.0, 0.0], abs=1e-15)
+    assert shares["wrist"] == pytest.approx([0.0, 0.0], abs=1e-15)

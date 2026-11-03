@@ -1,14 +1,14 @@
 """Linearised modal analysis of the N1 arm about a static equilibrium q_eq:
     M0 alpha'' + K0 alpha = 0,   M0 = M(q_eq),   K0 = K + dG/dq(q_eq)
 alpha = q - q_eq: small joint deflection about the equilibrium.
-Also: static compliance at the TCP, modal damping, and linear responses (FRF, hammer test).
+Also: energy shares (strain per joint, kinetic per body), static compliance at the TCP,
+modal damping, and linear responses (FRF, hammer test).
 """
 import numpy as np
 from scipy.linalg import eigh
 
 from n1.params import ArmParams
 from n1.model import mass_matrix, gravity_stiffness, tcp_jacobian
-
 
 
 # Modes
@@ -50,6 +50,35 @@ def strain_energy_share(phi: np.ndarray, p: ArmParams):
     delta f_r / f_r ~ (e_ir / 2) * delta k_i / k_i  (Wu 2021, eq. 54; Busch et al. 2022, p. 7-8)."""
     energy = np.diag(p.K)[:, None] * phi**2
     return energy / energy.sum(axis=0)
+
+
+BODIES = {                       # body name -> (mass field, inertia field) of ArmParams
+    "link1": ("m1", "Ic1"),
+    "elbow": ("m_B", "I_B"),     # actuator at the elbow B
+    "link2": ("m2", "Ic2"),
+    "wrist": ("m_C", "I_C"),     # wrist actuators at the TCP C
+    "payload": ("m_P", "I_P"),
+}
+
+
+def kinetic_energy_share(q_eq, phi: np.ndarray, p: ArmParams):
+    """Share of the kinetic energy of mode r carried by each body b:
+    t_br = phi_r^T M_b phi_r / phi_r^T M0 phi_r, where M_b is the part of M0 due to body b.
+    For each mode, the shares sum to 1. With g = 0, t_br = -d ln(omega_r^2) / d ln(s_b) when
+    the mass and inertia of body b are scaled by s_b: the body that carries the kinetic energy
+    is the one whose mass lowers the frequency (dual of strain_energy_share; "modal energy
+    analysis" in FE codes). Returns {body: array of n_modes shares}.
+    M0 is linear in the mass and inertia of each body (geometry fixed), so
+    M_b = M0(body b doubled) - M0(p) exactly."""
+    q_eq = np.asarray(q_eq, dtype=float)
+    M0 = mass_matrix(q_eq, p)
+    total = np.einsum("ir,ij,jr->r", phi, M0, phi)                  # = 1 (mass-normalised)
+    shares = {}
+    for body, (m, I) in BODIES.items():
+        doubled = p.with_(**{m: 2 * getattr(p, m), I: 2 * getattr(p, I)})
+        M_b = mass_matrix(q_eq, doubled) - M0
+        shares[body] = np.einsum("ir,ij,jr->r", phi, M_b, phi) / total
+    return shares
 
 
 # Static compliance

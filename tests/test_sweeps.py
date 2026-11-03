@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 
 from n1.params import set_A
-from n1.model import tcp_position, motor_angles_for_equilibrium_pose
-from n1.modal import modal_analysis, static_compliance, compliance_ellipse
-from n1.sweeps import scale_links, evaluate, sweep
+from n1.model import tcp_position, mass_matrix, motor_angles_for_equilibrium_pose
+from n1.modal import modal_analysis, static_compliance, compliance_ellipse, kinetic_energy_share
+from n1.sweeps import scale_links, scale_joints, evaluate, sweep
 
 
 def deg(*angles):
@@ -68,6 +68,12 @@ def test_T4_evaluate_columns_match_functions():
         (c_max, c_min, np.degrees(angle)))
     assert row["e11"] + row["e21"] == pytest.approx(1.0)
     assert row["k1"] == p.k1 and row["m_P"] == p.m_P          # parameters are stored
+    M = mass_matrix(q, p)
+    assert (row["M11"], row["M12"], row["M22"]) == pytest.approx((M[0, 0], M[0, 1], M[1, 1]))
+    assert np.hypot(row["x_elbow"], row["y_elbow"]) == pytest.approx(p.l1)
+    kin = kinetic_energy_share(q, phi, p)
+    assert row["kin_payload_1"] == pytest.approx(kin["payload"][0])
+    assert sum(row[f"kin_{b}_1"] for b in kin) == pytest.approx(1.0)
 
 
 def test_T5_evaluate_buckling():
@@ -137,3 +143,19 @@ def test_T12_q1_matters_only_through_gravity():
     f_g = sweep(set_A(), q1=[0, 45, 90], q2=60).f1
     assert np.ptp(f_no_g) < 1e-10
     assert np.ptp(f_g) > 1e-3
+
+def test_T13_stiffness_factor():
+    """ stiffness_factor scales k1 and k2 together (stored as a column); g = 0: f x sqrt(4) = 2 """
+    p = set_A(g=0.0)
+    s = scale_joints(p, 4.0)
+    assert (s.k1, s.k2) == (4 * p.k1, 4 * p.k2)
+    df = sweep(p, stiffness_factor=[1.0, 4.0])
+    assert list(df.stiffness_factor) == [1.0, 4.0]
+    assert df.f1[1] / df.f1[0] == pytest.approx(2.0, rel=1e-12)
+
+
+def test_T14_mass_and_stiffness_factors_together():
+    """ Both factors in one sweep: 2 x 3 rows, both stored """
+    df = sweep(set_A(), mass_factor=[0.8, 1.0], stiffness_factor=[0.9, 1.0, 1.1])
+    assert len(df) == 6
+    assert set(df.mass_factor) == {0.8, 1.0} and set(df.stiffness_factor) == {0.9, 1.0, 1.1}

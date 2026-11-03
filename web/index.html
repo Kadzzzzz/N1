@@ -14,31 +14,139 @@
   <script src="main.js" type="module"></script>
 </head>
 <body>
+  <!-- Top bar -->
   <header class="topbar">
     <span class="app-title">N1 Arm Explorer</span>
-    <span class="muted">Arm: Set A (UR16e) · M0 feasibility page</span>
+    <span class="arm-name">Arm: <strong id="arm-title">–</strong>
+      <span id="modified-dot" class="modified-dot" hidden data-tip="Modified: differs from the preset"></span></span>
+    <span class="spacer"></span>
+    <button id="save-arm" class="btn" disabled>Save arm</button>
+    <button id="load-arm" class="btn" disabled>Load arm</button>
+    <input id="load-arm-file" type="file" accept=".json,application/json" hidden>
+    <button class="btn" disabled data-tip="Exports arrive in milestone M3">Export</button>
+    <button id="help-button" class="btn ghost icon" aria-label="Help" aria-expanded="false">?</button>
+    <button id="drawer-toggle" class="btn ghost icon" aria-label="Show or hide the explanation panel"
+            data-tip="Explanation panel">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
+    </button>
   </header>
   <div id="progress-line" class="progress-line"><div id="progress"></div></div>
 
-  <main class="content">
-    <section class="panel">
-      <div class="panel-head">
-        <h2>F1 · How do f1 and f2 change with the elbow angle and the payload?</h2>
-        <button id="run-f1" class="btn primary" disabled>Run</button>
-      </div>
-      <div id="chart" class="chart"><p class="empty">The figure appears here once Python is ready.</p></div>
-      <div id="chart-meta" class="muted small">q2 −150…150° (61 points) · payload 0, 4, 8, 12, 16 kg</div>
-    </section>
+  <div id="help" class="popover" hidden>
+    <h3>How to use</h3>
+    <ol>
+      <li>Pick a preset or change a field on the left. Hover a label for its meaning.</li>
+      <li>Move q1 and q2 under the drawing: the arm and the numbers update at once.</li>
+      <li>The figure below re-runs by itself when the arm changes.</li>
+      <li>Save the arm to a JSON file to share it or to load it again later.</li>
+    </ol>
+    <p class="muted">All numbers are computed by the n1 Python model, in your browser.</p>
+  </div>
 
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Measurements</h2>
-        <button id="run-fv" class="btn" disabled>Time one free_vibration (t_end = 5 s)</button>
+  <div class="layout" id="layout">
+    <!-- Left: arm builder -->
+    <aside class="builder">
+      <div class="builder-head">
+        <label for="preset" class="section-title">Preset</label>
+        <div class="row">
+          <select id="preset" disabled></select>
+          <button id="reset-arm" class="btn ghost" disabled data-tip="Restore the preset values">Reset</button>
+        </div>
+        <label for="arm-name" class="field-label">Name</label>
+        <input id="arm-name" type="text" class="text-input" disabled spellcheck="false">
       </div>
-      <ul id="log" class="log"></ul>
-    </section>
-  </main>
+      <div id="form" class="form"><p class="empty">The fields appear when Python is ready.</p></div>
+      <div class="derived">
+        <div class="section-title">Derived</div>
+        <dl id="derived"></dl>
+      </div>
+    </aside>
 
-  <footer class="statusbar"><span id="status">Loading Python</span></footer>
+    <!-- Centre: arm view (top) and figure (bottom) -->
+    <main class="centre">
+      <section class="panel arm-panel">
+        <div class="panel-head"><h2>Arm view</h2>
+          <span id="arm-message" class="arm-message" hidden></span></div>
+        <div class="arm-body">
+          <div class="arm-drawing"><svg id="arm-svg" role="img" aria-label="Drawing of the arm"></svg></div>
+          <div id="kpis" class="kpis"></div>
+        </div>
+        <div class="arm-controls">
+          <div class="pose">
+            <label for="q1">q1</label>
+            <input id="q1-slider" type="range" min="-180" max="180" step="1" value="0" aria-label="q1 slider">
+            <div class="numeric small"><input id="q1" type="text" value="0" inputmode="decimal"><span class="unit">°</span></div>
+            <label for="q2">q2</label>
+            <input id="q2-slider" type="range" min="-170" max="170" step="1" value="90" aria-label="q2 slider">
+            <div class="numeric small"><input id="q2" type="text" value="90" inputmode="decimal"><span class="unit">°</span></div>
+          </div>
+          <div class="overlays">
+            <div class="segmented" role="group" aria-label="Mode">
+              <button id="mode-1" class="active" aria-pressed="true">Mode 1</button>
+              <button id="mode-2" aria-pressed="false">Mode 2</button>
+            </div>
+            <button id="play" class="btn icon" aria-label="Play or pause the mode animation" data-tip="Play / pause">
+              <svg id="icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
+              <svg id="icon-play" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" hidden><path d="M7 5 L19 12 L7 19 Z"/></svg>
+            </button>
+            <label class="inline" data-tip="Largest joint swing of the animation">amplitude
+              <input id="amplitude" type="range" min="0.5" max="15" step="0.5" value="4"></label>
+            <label class="inline"><input id="show-ellipse" type="checkbox"> compliance ellipse</label>
+            <label class="inline"><input id="show-direction" type="checkbox"> mode direction</label>
+            <span class="inline"><label class="inline"><input id="show-sag" type="checkbox"> static sag ×</label>
+              <span class="numeric tiny"><input id="sag-scale" type="text" value="20" inputmode="decimal"
+                aria-label="Exaggeration of the static sag"></span></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel figure-panel">
+        <div class="panel-head">
+          <h2 id="figure-title">F1 · How do f1 and f2 change with the elbow angle and the payload?</h2>
+        </div>
+        <div class="chart-wrap">
+          <div id="chart" class="chart"><p class="empty">The figure appears here once Python is ready.</p></div>
+          <div id="chart-banner" class="chart-banner" hidden></div>
+        </div>
+        <div class="figure-foot">
+          <span id="figure-settings" class="muted">q2 −150…150° (61 points) · payload 0, 4, 8, 12, 16 kg</span>
+          <span class="spacer"></span>
+          <span id="figure-cost" class="muted"></span>
+          <button id="run" class="btn primary" disabled>Run</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Right: explanation drawer -->
+    <aside class="drawer" id="drawer">
+      <div class="drawer-section">
+        <div class="section-title">About this figure</div>
+        <p><strong>What it shows.</strong> The two natural frequencies f1 (solid) and f2 (dashed)
+          of the arm against the elbow angle q2, one colour per payload (light = small).</p>
+        <p><strong>How it is computed.</strong> Path B: the model is linearised at the static
+          equilibrium of each pose and the eigenvalue problem K0 φ = ω² M0 φ is solved.</p>
+        <p class="muted">The full explanation of each figure arrives with the figure library (M2).</p>
+      </div>
+      <div class="drawer-section">
+        <div class="section-title">Point</div>
+        <p class="muted">Hover a curve to read a point. Pinning a point arrives in M2.</p>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span id="status">Loading Python</span>
+    <span class="spacer"></span>
+    <span id="last-run" class="muted"></span>
+  </footer>
+
+  <div id="toast" class="toast" hidden role="alert">
+    <div class="toast-row"><span id="toast-text"></span>
+      <button id="toast-details-button" class="btn ghost small-btn">Details</button>
+      <button id="toast-close" class="btn ghost small-btn" aria-label="Close">✕</button></div>
+    <pre id="toast-details" hidden></pre>
+  </div>
+  <div id="tooltip" class="tooltip" hidden></div>
 </body>
 </html>

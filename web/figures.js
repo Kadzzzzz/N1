@@ -1,7 +1,7 @@
 // Figure library: one entry per figure (id, question, default settings, chart builder).
 // Builders receive a table {columns, rows, meta} from api.py and return Plotly traces + layout.
 // They only draw: every number comes from n1.
-// M0: F1 only.
+// M1: F1 only (all figures in M2).
 
 // Viridis, 9 stops (matplotlib), used for ordered values such as the payload
 const VIRIDIS = ["#440154", "#472d7b", "#3b528b", "#2c728e", "#21918c",
@@ -32,8 +32,10 @@ export function baseLayout() {
     paper_bgcolor: "#FFFFFF",
     plot_bgcolor: "#FFFFFF",
     margin: { l: 60, r: 170, t: 16, b: 48 },
-    hoverlabel: { bgcolor: "#FFFFFF", bordercolor: "#E3E3DF", font: { size: 12 } },
-    legend: { x: 1.02, y: 1, xanchor: "left" },
+    // hover label: dark text on white (Plotly would otherwise use the trace colour)
+    hoverlabel: { bgcolor: "#FFFFFF", bordercolor: "#C9C9C4",
+                  font: { family: "Inter, system-ui, sans-serif", size: 12, color: "#1C1C1A" } },
+    legend: { x: 1.02, y: 1, xanchor: "left", tracegroupgap: 0 },
   };
 }
 
@@ -60,11 +62,13 @@ export const FIGURES = {
         const sub = rows.filter((r) => r.m_P === mP).sort((a, b) => a.q2_deg - b.q2_deg);
         for (const [mode, dash] of [["f1", "solid"], ["f2", "dash"]]) {
           traces.push({
-            type: "scatter", mode: "lines+markers",
+            type: "scatter", mode: "lines",
             x: sub.map((r) => r.q2_deg), y: sub.map((r) => r[mode]),
-            line: { color, dash, width: 2 }, marker: { size: 4, color, opacity: 0 },
-            name: `m_P = ${mP} kg, ${mode}`,
+            line: { color, dash, width: 2 },
+            // legend as in plots.lines: one entry per payload (colour), line styles below
+            name: `m_P = ${mP} kg`,
             legendgroup: `m${mP}`,
+            showlegend: mode === "f1",
             customdata: sub.map((r) => [r.q1_deg, r.k1, r.k2, r.f1, r.f2, r.e11]),
             hovertemplate:
               `<b>${mode}</b> = %{y:.3f} Hz<br>` +
@@ -76,6 +80,10 @@ export const FIGURES = {
           });
         }
       });
+      for (const [mode, dash] of [["f1", "solid"], ["f2", "dash"]]) {     // line-style legend
+        traces.push({ type: "scatter", mode: "lines", x: [null], y: [null], name: mode,
+                      line: { color: "#5A5A55", dash, width: 2 }, hoverinfo: "skip" });
+      }
       const layout = {
         ...baseLayout(),
         xaxis: axis("elbow angle q2 [deg]", { dtick: 30 }),

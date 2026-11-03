@@ -1,115 +1,347 @@
-// UI logic. M0: start the worker, show its loading steps, run F1 and draw it,
-// time one path-A simulation. Every number shown comes from the worker (n1).
+// Page logic: connects the arm builder, the arm view and the figure to the Python worker.
+// Every number shown comes from api.py (n1); this file only moves data between the parts.
+//
+//   python.js   worker connection (call, latestOnly, debounce)
+//   builder.js  arm builder form (left)
+//   armview.js  SVG drawing, mode animation, KPI strip (centre top)
+//   figures.js  figure library: settings and Plotly chart builders (centre bottom)
+//   ui.js       tooltips, error toast, file helpers
 
+import { call, onStatus, latestOnly, debounce } from "./python.js";
+import { buildForm, readValues, writeValues, showErrors, markChanged, format } from "./builder.js";
+import { initArmView, drawArm, setFrames, setPlaying, renderKpis } from "./armview.js";
 import { FIGURES } from "./figures.js";
-
-const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-const pending = new Map();           // request id -> {resolve, reject}
-let nextId = 0;
+import { initTooltips, initToast, showError, downloadText, slug } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 
-// Plotly is loaded with "async" in index.html; charts wait for it here
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+const state = {
+  presets: {},              // api.presets()
+  reference: null,          // {key, label, params}: preset or loaded file the arm is compared to
+  params: null,             // current arm fields (numbers) + name
+  valid: false,
+  pose: { q1: 0, q2: 90 },
+  mode: 1,
+  amplitude: 4,             // [deg] largest joint swing of the animation
+  overlays: { ellipse: false, modeDirection: false, sag: false, sagScale: 20 },
+  lastPose: null,           // last api.pose_state result
+  figuresReady: false,
+  figure: FIGURES.F1,
+};
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+
+const STEPS = ["Loading Python", "Loading numpy, scipy", "Loading n1", "Loading figures", "Ready"];
+
+function showStep(step) {
+  const k = STEPS.indexOf(step);
+  $("progress").style.width = `${(100 * (k + 1)) / STEPS.length}%`;
+  $("status").textContent = step;
+}
+
+onStatus(async (msg) => {
+  if (msg.step === "Failed") {
+    $("status").textContent = "Python could not be loaded";
+    showError(`Python could not be loaded: ${msg.error}`,
+              "Check the internet connection (Pyodide is loaded from cdn.jsdelivr.net) and reload.");
+    return;
+  }
+  if (msg.step !== "Arm ready") {
+    showStep(msg.step);
+    return;
+  }
+  await startArm();
+  showStep("Loading figures");
+  await call("load_figures");                  // imports pandas (~4 s), arm view stays usable
+  state.figuresReady = true;
+  showStep("Ready");
+  $("status").textContent = `Python ready in ${(performance.now() / 1000).toFixed(1)} s`;
+  setTimeout(() => $("progress-line").classList.add("done"), 400);
+  $("run").disabled = false;
+  runFigure();
+});
+
+// Second loading step: builder and arm view (numpy + scipy only)
+async function startArm() {
+  const [{ result: presets }, { result: specs }] =
+    await Promise.all([call("presets"), call("field_specs")]);
+  state.presets = presets;
+  buildForm($("form"), specs, onFieldChange);
+  $("preset").innerHTML = Object.entries(presets)
+    .map(([key, p]) => `<option value="${key}">${key} · ${p.label}</option>`).join("");
+  for (const id of ["preset", "reset-arm", "arm-name", "save-arm", "load-arm"]) $(id).disabled = false;
+  applyReference({ key: "A", label: presets.A.label, params: presets.A.params });
+  await refreshArm();
+}
+
+// ---------------------------------------------------------------------------
+// Arm builder
+// ---------------------------------------------------------------------------
+
+// Loads a reference arm (preset or file) into the builder
+function applyReference(reference) {
+  state.reference = reference;
+  state.params = { ...reference.params };
+  writeValues(state.params);
+  $("arm-name").value = state.params.name;
+  if (![...$("preset").options].some((o) => o.value === reference.key)) {
+    $("preset").add(new Option(`File · ${reference.label}`, reference.key));
+  }
+  $("preset").value = reference.key;
+  afterArmChange();
+}
+
+function onFieldChange() {
+  const values = readValues();
+  if (Object.values(values).some((v) => v === null)) {      // a field is not a number
+    setArmInvalid("Some fields are not numbers.");
+    return;
+  }
+  state.params = { ...values, name: $("arm-name").value };
+  afterArmChange();
+}
+
+function afterArmChange() {
+  markChanged(state.reference.params);
+  const ref = state.reference.params;
+  const modified = Object.keys(ref).some((k) => k !== "name" && state.params[k] !== ref[k]);
+  $("modified-dot").hidden = !modified;
+  $("arm-title").textContent = state.params.name;
+  refreshArmSoon();
+  if (state.figuresReady) runFigureSoon();
+}
+
+function setArmInvalid(message) {
+  state.valid = false;
+  $("arm-svg").classList.add("invalid");
+  $("arm-message").textContent = message;
+  $("arm-message").hidden = false;
+  $("kpis").innerHTML = "";
+  $("derived").innerHTML = "";
+  setFrames([]);
+}
+
+function renderDerived(summary) {
+  const rows = [
+    ["Total moving mass", `${format(Number(summary.total_moving_mass.toPrecision(4)))} kg`],
+    ["Reach l1 + l2", `${format(Number(summary.reach.toPrecision(4)))} m`],
+    ["a1, a2, a3", [summary.a1, summary.a2, summary.a3].map((v) => v.toPrecision(3)).join(", ") + " kg m²"],
+    ["Gravity A, B", `${summary.A.toPrecision(3)}, ${summary.B.toPrecision(3)} kg m`],
+    ["g A / k1", summary.gA_over_k1.toExponential(2)],
+    ["g B / k2", summary.gB_over_k2.toExponential(2)],
+  ];
+  $("derived").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+
+// ---------------------------------------------------------------------------
+// Arm view: check_arm + pose_state + mode_frames, latest request only
+// ---------------------------------------------------------------------------
+
+const refreshArm = latestOnly(async () => {
+  const params = state.params;
+  try {
+    const { result: check, seconds: s1 } = await call("check_arm", { params });
+    if (!check.ok) {
+      showErrors(check.errors);
+      setArmInvalid(check.message.split(": ").slice(1).join(": ") || check.message);
+      return;
+    }
+    showErrors({});
+    state.valid = true;
+    $("arm-message").hidden = true;
+    renderDerived(check.summary);
+
+    const { q1, q2 } = state.pose;
+    const { result: pose, seconds: s2 } = await call("pose_state",
+      { params, q1_deg: q1, q2_deg: q2, sag_scale: state.overlays.sagScale });
+    state.lastPose = pose;
+    draw();
+    const { result: anim, seconds: s3 } = await call("mode_frames",
+      { params, q1_deg: q1, q2_deg: q2, mode: state.mode, amplitude_deg: state.amplitude });
+    setFrames(anim.frames);
+    // Python time of the three calls (the transfer adds a few ms)
+    $("last-run").textContent = `arm view ${Math.round(1000 * (s1 + s2 + s3))} ms`;
+  } catch (err) {
+    setArmInvalid(err.error);
+    showError(err.error, err.details);
+  }
+});
+const refreshArmSoon = debounce(refreshArm, 50);
+
+// Redraws the arm from the last pose_state result (overlays only, no Python call)
+function draw() {
+  if (!state.lastPose) return;
+  drawArm(state.lastPose, state.params, { ...state.overlays, mode: state.mode, invalid: !state.valid });
+  renderKpis($("kpis"), state.lastPose, state.mode);
+}
+
+// ---------------------------------------------------------------------------
+// Figure (M1: F1 only, re-run automatically when the arm changes)
+// ---------------------------------------------------------------------------
+
 const plotlyReady = new Promise((resolve) => {
   if (window.Plotly) resolve();
   else $("plotly-js").addEventListener("load", resolve);
 });
 
-// Send {fn, args} to the worker; resolves with {result, seconds} or rejects with the Python error
-function call(fn, args) {
-  const id = nextId++;
-  worker.postMessage({ id, fn, args });
-  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-}
-
-worker.onmessage = (event) => {
-  const msg = event.data;
-  if (msg.type === "status") return onStatus(msg);
-  const { resolve, reject } = pending.get(msg.id);
-  pending.delete(msg.id);
-  if (msg.ok) resolve(msg);
-  else reject(msg);
-};
-
-const STEPS = ["Loading Python", "Loading numpy, scipy, pandas", "Loading n1", "Ready"];
-
-function onStatus(msg) {
-  const k = STEPS.indexOf(msg.step);
-  $("progress").style.width = `${(100 * (k + 1)) / STEPS.length}%`;
-  $("status").textContent = msg.step;
-  if (msg.step === "Failed") {
-    $("status").textContent = `Python failed to load: ${msg.error}`;
+const runFigure = latestOnly(async () => {
+  if (!state.valid) {
+    $("chart").classList.add("stale");
     return;
   }
-  if (msg.step !== "Ready") return;
-  const t = msg.timings;
-  const sinceOpen = performance.now() / 1000;
-  $("status").textContent = `Python ready in ${sinceOpen.toFixed(1)} s · ${msg.versions}`;
-  log(`Ready ${sinceOpen.toFixed(2)} s after the page was opened (worker: Pyodide ${t.python.toFixed(2)} s, ` +
-      `packages ${t.packages.toFixed(2)} s, n1 ${t.n1.toFixed(2)} s)`);
-  setTimeout(() => $("progress-line").classList.add("done"), 400);
-  $("run-f1").disabled = false;
-  $("run-fv").disabled = false;
-  runF1();
-}
-
-function log(text) {
-  const li = document.createElement("li");
-  li.textContent = text;
-  $("log").appendChild(li);
-  console.log("[N1]", text);
-}
-
-async function runF1() {
-  const fig = FIGURES.F1;
-  $("run-f1").disabled = true;
-  const t0 = performance.now();
+  const fig = state.figure;
+  $("run").disabled = true;
+  $("figure-cost").textContent = "Running…";
   try {
     const { result, seconds } = await call("run_figure",
-      { figure_id: "F1", params: "A", settings: fig.defaults });
-    const tPython = performance.now();
+      { figure_id: fig.id, params: state.params, settings: fig.defaults });
     await plotlyReady;
-    $("chart").querySelector(".empty")?.remove();     // placeholder text
+    $("chart").querySelector(".empty")?.remove();
     const { traces, layout } = fig.build(result);
     await Plotly.react($("chart"), traces, layout, {
       displaylogo: false, responsive: true,
       modeBarButtons: [["toImage", "zoom2d", "resetScale2d"]],
     });
-    const total = (performance.now() - t0) / 1000;
-    log(`F1: ${result.rows.length} points, Python ${seconds.toFixed(2)} s, ` +
-        `total with transfer and drawing ${total.toFixed(2)} s ` +
-        `(draw ${((performance.now() - tPython) / 1000).toFixed(2)} s)`);
-    $("chart-meta").textContent =
-      `${result.rows.length} points · ${result.columns.length} columns · ${total.toFixed(2)} s`;
+    $("chart").classList.remove("stale");
+    $("figure-cost").textContent = `${result.rows.length} points · ${seconds.toFixed(2)} s`;
   } catch (err) {
-    log(`F1 failed: ${err.error}`);
-    $("chart-meta").textContent = err.error;
+    $("figure-cost").textContent = "Failed";
+    showError(`${fig.id} failed: ${err.error}`, err.details);
   } finally {
-    $("run-f1").disabled = false;
+    $("run").disabled = false;
   }
+});
+const runFigureSoon = debounce(runFigure, 300);
+
+// ---------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------
+
+function parseAngle(text) {
+  const value = Number(String(text).trim().replace(",", "."));
+  return Number.isFinite(value) ? value : null;
 }
 
-async function timeFreeVibration() {
-  $("run-fv").disabled = true;
-  try {
-    const { result, seconds } = await call("time_free_vibration",
-      { params: "A", q_deg: [0, 90], alpha0_deg: [0.3, 0.3], t_end: 5 });
-    log(`free_vibration(t_end=5): ${result.seconds.toFixed(2)} s in Python ` +
-        `(${seconds.toFixed(2)} s round trip, ${result.n_samples} samples)`);
-  } catch (err) {
-    log(`free_vibration failed: ${err.error}`);
-  } finally {
-    $("run-fv").disabled = false;
-  }
-}
-
-$("run-f1").addEventListener("click", runF1);
-$("run-fv").addEventListener("click", timeFreeVibration);
-// First paint of the page (browser paint timing), for the M0 report
-new PerformanceObserver((list) => {
-  for (const entry of list.getEntries()) {
-    if (entry.name === "first-contentful-paint") {
-      log(`UI visible (first paint) ${(entry.startTime / 1000).toFixed(2)} s after the page was opened`);
+for (const q of ["q1", "q2"]) {
+  $(`${q}-slider`).addEventListener("input", (e) => {
+    state.pose[q] = Number(e.target.value);
+    $(q).value = e.target.value;
+    refreshArmSoon();
+  });
+  $(q).addEventListener("change", (e) => {
+    const value = parseAngle(e.target.value);
+    if (value === null) {
+      e.target.value = state.pose[q];
+      return;
     }
+    state.pose[q] = value;
+    $(`${q}-slider`).value = value;
+    refreshArmSoon();
+  });
+}
+
+for (const mode of [1, 2]) {
+  $(`mode-${mode}`).addEventListener("click", () => {
+    state.mode = mode;
+    for (const m of [1, 2]) {
+      $(`mode-${m}`).classList.toggle("active", m === mode);
+      $(`mode-${m}`).setAttribute("aria-pressed", String(m === mode));
+    }
+    refreshArmSoon();
+  });
+}
+
+let playing = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function updatePlay() {
+  setPlaying(playing);
+  $("icon-pause").hidden = !playing;
+  $("icon-play").hidden = playing;
+}
+$("play").addEventListener("click", () => {
+  playing = !playing;
+  updatePlay();
+});
+updatePlay();
+
+$("amplitude").addEventListener("input", (e) => {
+  state.amplitude = Number(e.target.value);
+  refreshArmSoon();
+});
+$("show-ellipse").addEventListener("change", (e) => { state.overlays.ellipse = e.target.checked; draw(); });
+$("show-direction").addEventListener("change", (e) => { state.overlays.modeDirection = e.target.checked; draw(); });
+$("show-sag").addEventListener("change", (e) => { state.overlays.sag = e.target.checked; draw(); });
+$("sag-scale").addEventListener("change", (e) => {
+  const value = parseAngle(e.target.value);
+  if (value === null || value <= 0) {
+    e.target.value = state.overlays.sagScale;
+    return;
   }
-}).observe({ type: "paint", buffered: true });
+  state.overlays.sagScale = value;
+  refreshArmSoon();
+});
+
+$("preset").addEventListener("change", (e) => {
+  const key = e.target.value;
+  const preset = state.presets[key];
+  if (preset) applyReference({ key, label: preset.label, params: preset.params });
+  else if (state.reference.key === key) applyReference(state.reference);
+});
+$("reset-arm").addEventListener("click", () => applyReference(state.reference));
+$("arm-name").addEventListener("input", (e) => {
+  state.params = { ...state.params, name: e.target.value };
+  $("arm-title").textContent = e.target.value;
+});
+$("run").addEventListener("click", runFigure);
+
+// Save / load arm (a small JSON file with every field and the name)
+$("save-arm").addEventListener("click", () => {
+  const { name, ...fields } = state.params;
+  const file = { format: "n1-arm", version: 1, saved: new Date().toISOString(), name, params: fields };
+  downloadText(`${slug(name)}.json`, JSON.stringify(file, null, 2) + "\n");
+});
+$("load-arm").addEventListener("click", () => $("load-arm-file").click());
+$("load-arm-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";                   // so that the same file can be loaded again
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const params = { ...(data.params || data), name: data.name || data.params?.name || file.name };
+    const { result: check } = await call("check_arm", { params });
+    if (!check.ok) {
+      showError(`${file.name}: not a valid arm. ${check.message}`);
+      return;
+    }
+    applyReference({ key: `file:${file.name}`, label: params.name, params: check.params });
+  } catch (err) {
+    showError(`${file.name} could not be read: ${err.error || err.message}`, err.details || "");
+  }
+});
+
+// Help popover, explanation drawer, Esc
+$("help-button").addEventListener("click", () => {
+  $("help").hidden = !$("help").hidden;
+  $("help-button").setAttribute("aria-expanded", String(!$("help").hidden));
+});
+$("drawer-toggle").addEventListener("click", () => {
+  const layout = $("layout");
+  if (window.innerWidth >= 1280) layout.classList.toggle("drawer-closed");
+  else layout.classList.toggle("drawer-open");
+  if (window.Plotly && $("chart").data) Plotly.Plots.resize($("chart"));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  $("help").hidden = true;
+  $("toast").hidden = true;
+  $("layout").classList.remove("drawer-open");
+});
+
+initTooltips();
+initToast();
+initArmView($("arm-svg"));

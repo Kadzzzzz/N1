@@ -1,118 +1,139 @@
-""" Unit tests for n1/sweeps.py
-Each test compares the sweep output with a direct computation or an exact scaling law
+""" Unit tests for n1/sweep.py
+Each column of evaluate() is checked against the function that computes it, then the
+combinatorics of sweep() and the physical scalings it must reproduce
 """
 
 import numpy as np
-import pandas as pd
 import pytest
 
-from n1.params import ArmParams
-from n1.modal import modal_analysis
-from n1.sweeps import scale_link_mass, evaluate, sweep
+from n1.params import set_A
+from n1.model import tcp_position, motor_angles_for_equilibrium_pose
+from n1.modal import modal_analysis, static_compliance, compliance_ellipse
+from n1.sweeps import scale_links, evaluate, sweep
 
 
-def make_arm(**changes):
-    """ Reference arm: set A (UR16e, Hubert et al. 2025a), gravity and 16 kg payload """
-    m1, lc1, I_A1 = 4.83, 0.377, 0.794
-    base = dict(l1=0.4784, l2=0.480,
-                m1=m1, lc1=lc1, Ic1=I_A1 - m1 * lc1 ** 2,
-                m2=3.65, lc2=0.352, Ic2=0.037,
-                k1=1e4, k2=1e4,
-                m_P=16.0, g=9.81)
-    base.update(changes)
-    return ArmParams(**base)
+def deg(*angles):
+    return np.radians(angles)
 
 
-Q_EQ = np.radians([0.0, 90.0])
-POSES = [np.radians([0.0, b]) for b in (-120, -60, 0, 45, 90, 150)]
+# ---------------------------------------------------------------------------
+# scale_links
+# ---------------------------------------------------------------------------
+
+def test_T1_scale_links():
+    """ Link masses and inertias scaled, geometry, motors and payload unchanged """
+    p = set_A(m_B=1.0)
+    s = scale_links(p, 0.5)
+    assert (s.m1, s.Ic1, s.m2, s.Ic2) == pytest.approx((0.5 * p.m1, 0.5 * p.Ic1,
+                                                         0.5 * p.m2, 0.5 * p.Ic2))
+    assert (s.l1, s.lc1, s.l2, s.lc2, s.m_B, s.m_P) == (p.l1, p.lc1, p.l2, p.lc2, p.m_B, p.m_P)
 
 
-def test_T1_evaluate_matches_modal():
-    """ One row of evaluate = modal_analysis at the same point (set A, 16 kg, 90 deg) """
-    p = make_arm()
-    row = evaluate(p, Q_EQ)
-    f, phi = modal_analysis(Q_EQ, p)
+def test_T2_scale_links_frequency_scaling():
+    """ g = 0, no payload, no motor masses: M0 -> a M0, so f -> f / sqrt(a) exactly """
+    p = set_A(m_P=0.0, g=0.0)
+    q = deg(0, 60)
+    f, _ = modal_analysis(q, p)
+    f_half, _ = modal_analysis(q, scale_links(p, 0.5))
+    assert f_half == pytest.approx(f * np.sqrt(2), rel=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# evaluate
+# ---------------------------------------------------------------------------
+
+def test_T3_evaluate_reference_values():
+    """ Set A, g = 0, no payload, stretched arm: f = 8.2467 / 47.4305 Hz (test_modal T1) """
+    row = evaluate(set_A(m_P=0.0, g=0.0), deg(0, 0))
+    assert (row["f1"], row["f2"]) == pytest.approx((8.2467, 47.4305), rel=1e-4)
     assert row["stable"]
-    assert [row["f1"], row["f2"]] == pytest.approx(f, rel=1e-12)
-    assert [row["f1"], row["f2"]] == pytest.approx([4.6023, 11.6057], rel=1e-4)
-    assert row["phi21"] == pytest.approx(phi[1, 0], rel=1e-12)
-    assert row["q2_deg"] == pytest.approx(90.0)
+    assert (row["q1_deg"], row["q2_deg"]) == pytest.approx((0.0, 0.0))
 
 
-def test_T2_number_of_rows():
-    """ rows = product of the range lengths x number of poses """
-    df = sweep(make_arm(), POSES, k2=[1e3, 1e4, 1e5], m_P=[0.0, 8.0])
-    assert len(df) == 3 * 2 * len(POSES)
-    df = sweep(make_arm(), POSES)                         # pure configuration sweep
-    assert len(df) == len(POSES)
+def test_T4_evaluate_columns_match_functions():
+    """ Each column equals the function that defines it (set A, gravity, 16 kg) """
+    p = set_A()
+    q = deg(20, 70)
+    row = evaluate(p, q)
+    f, phi = modal_analysis(q, p)
+    theta = motor_angles_for_equilibrium_pose(q, p)
+    c_max, c_min, angle = compliance_ellipse(static_compliance(q, p))
+    assert (row["f1"], row["f2"]) == pytest.approx(f, rel=1e-12)
+    assert (row["phi11"], row["phi21"]) == pytest.approx(phi[:, 0], rel=1e-12)
+    assert (row["x_tcp"], row["y_tcp"]) == pytest.approx(tcp_position(q, p))
+    assert (row["dq1_static"], row["dq2_static"]) == pytest.approx(q - theta)
+    assert (row["sag_x"], row["sag_y"]) == pytest.approx(tcp_position(q, p) - tcp_position(theta, p))
+    assert row["sag_y"] < 0                                   # gravity pulls the TCP down
+    assert (row["C_max"], row["C_min"], row["C_angle_deg"]) == pytest.approx(
+        (c_max, c_min, np.degrees(angle)))
+    assert row["e11"] + row["e21"] == pytest.approx(1.0)
+    assert row["k1"] == p.k1 and row["m_P"] == p.m_P          # parameters are stored
 
 
-def test_T3_sqrt_k_law():
-    """ g = 0, both stiffnesses x lambda: f x sqrt(lambda) exactly (K0 = lambda K) """
-    p = make_arm(g=0.0)
-    lambdas = np.array([0.1, 1.0, 10.0])
-    df = sweep(p, [Q_EQ], k1=[1e4], k2=[1e4])             # reference
-    f_ref = df[["f1", "f2"]].to_numpy()[0]
-    for lam in lambdas:
-        row = evaluate(p.with_(k1=lam * 1e4, k2=lam * 1e4), Q_EQ)
-        assert [row["f1"], row["f2"]] == pytest.approx(f_ref * np.sqrt(lam), rel=1e-10)
+def test_T5_evaluate_buckling():
+    """ Joints too soft for the arm pointing up: stable = False, f = NaN, no exception """
+    row = evaluate(set_A(k1=10.0, k2=10.0), deg(90, 0))
+    assert row["stable"] is False
+    assert np.isnan(row["f1"]) and np.isnan(row["f2"])
 
 
-def test_T4_scale_link_mass():
-    """ Factor 1 = identity. Links only (no lumped masses, no payload), g = 0:
-    all inertia comes from the links, M0 x lambda -> f / sqrt(lambda) exactly """
-    p = make_arm()
-    assert scale_link_mass(p, 1.0) == p
-    p_links = make_arm(m_P=0.0, g=0.0)
-    f_ref, _ = modal_analysis(Q_EQ, p_links)
-    for lam in (0.15, 1.0):
-        q = scale_link_mass(p_links, lam)
-        assert q.lc1 == p_links.lc1 and q.lc2 == p_links.lc2      # geometry unchanged
-        f, _ = modal_analysis(Q_EQ, q)
-        assert f == pytest.approx(f_ref / np.sqrt(lam), rel=1e-10)
+def test_T6_evaluate_extra():
+    """ extra(p, q) adds user-defined columns """
+    row = evaluate(set_A(), deg(0, 90), extra=lambda p, q: {"reach": p.l1 + p.l2})
+    assert row["reach"] == pytest.approx(0.9584)
 
 
-def test_T5_payload_lowers_f1():
-    """ f1 decreases strictly with the payload (inertia at the tip) """
-    df = sweep(make_arm(), [Q_EQ], m_P=[0.0, 4.0, 8.0, 12.0, 16.0])
-    assert np.all(np.diff(df["f1"].to_numpy()) < 0)
+# ---------------------------------------------------------------------------
+# sweep
+# ---------------------------------------------------------------------------
+
+def test_T7_sweep_number_of_rows_and_order():
+    """ Every combination: 3 x 4 x 1 = 12 rows; fixed values are a 1-value sweep """
+    df = sweep(set_A(), q2=[30, 60, 90], k1=np.linspace(5e3, 2e4, 4))
+    assert len(df) == 12
+    assert sorted(df.q2_deg.unique()) == pytest.approx([30, 60, 90])
+    assert sorted(df.k1.unique()) == pytest.approx([5e3, 1e4, 1.5e4, 2e4])
+    assert np.all(df.q1_deg == 0.0)
 
 
-def test_T6_energy_shares_sum_to_one():
-    """ e1r + e2r = 1 for every mode on every row """
-    df = sweep(make_arm(), POSES, k2=[1e3, 1e4, 1e5])
-    for r in (1, 2):
-        assert (df[f"e1{r}"] + df[f"e2{r}"]).to_numpy() == pytest.approx(1.0, rel=1e-12)
+def test_T8_sweep_default_pose_and_single_point():
+    """ No argument: one row at the default pose (0, 90 deg) = evaluate at that pose """
+    p = set_A()
+    df = sweep(p)
+    assert len(df) == 1
+    assert df.f1[0] == pytest.approx(evaluate(p, deg(0, 90))["f1"], rel=1e-12)
 
 
-def test_T7_buckling_does_not_stop_the_sweep():
-    """ Joints too soft, arm pointing up: stable = False and f = NaN, the other points computed """
-    poses = [np.radians([90.0, 0.0]), np.radians([-90.0, 0.0])]
-    df = sweep(make_arm(), poses, k1=[10.0], k2=[10.0])
-    up, down = df.iloc[0], df.iloc[1]
-    assert not up["stable"] and np.isnan(up["f1"])
-    assert down["stable"] and down["f1"] > 0
-
-
-def test_T8_rows_contain_all_inputs():
-    """ Each row holds every ArmParams field: the CSV is self-sufficient (reusability) """
-    df = sweep(make_arm(), [Q_EQ], m_P=[0.0, 16.0])
-    for name in ArmParams.field_names():
-        assert name in df.columns
-    assert df["m_P"].tolist() == [0.0, 16.0]
-
-
-def test_T9_unknown_parameter():
-    """ A typo in a parameter name raises an error instead of being silently ignored """
+def test_T9_sweep_unknown_parameter():
+    """ A typo (K1 instead of k1) raises an error instead of being silently ignored """
     with pytest.raises(ValueError):
-        sweep(make_arm(), [Q_EQ], k3=[1e4])
+        sweep(set_A(), K1=[1e4, 2e4])
 
 
-def test_T10_csv_round_trip(tmp_path):
-    """ Save and reload: same table """
-    df = sweep(make_arm(), POSES, m_P=[0.0, 16.0])
-    path = tmp_path / "sweep.csv"
-    df.to_csv(path, index=False)
-    df2 = pd.read_csv(path)
-    numeric = df.select_dtypes("number").columns
-    assert np.allclose(df[numeric].to_numpy(), df2[numeric].to_numpy(), rtol=1e-12, equal_nan=True)
+def test_T10_sweep_mass_factor_column():
+    """ mass_factor: scale_links applied and stored as a column; lighter links -> higher f1 """
+    p = set_A()
+    df = sweep(p, mass_factor=[0.5, 1.0])
+    assert list(df.mass_factor) == [0.5, 1.0]
+    assert df.m1[0] == pytest.approx(0.5 * p.m1)
+    assert df.f1[0] > df.f1[1]
+
+
+def test_T11_stiffness_scaling():
+    """ g = 0: multiplying k1 and k2 by 4 multiplies every frequency by 2 exactly
+    (only k2 / k1 changes the mode shapes) """
+    p = set_A(g=0.0)
+    df = sweep(p, q2=60, k1=[1e4, 4e4], k2=[2e4, 8e4])
+    low = df[(df.k1 == 1e4) & (df.k2 == 2e4)].iloc[0]
+    high = df[(df.k1 == 4e4) & (df.k2 == 8e4)].iloc[0]
+    assert high.f1 / low.f1 == pytest.approx(2.0, rel=1e-12)
+    assert high.f2 / low.f2 == pytest.approx(2.0, rel=1e-12)
+    assert high.phi21 / high.phi11 == pytest.approx(low.phi21 / low.phi11, rel=1e-10)
+
+
+def test_T12_q1_matters_only_through_gravity():
+    """ g = 0: f does not depend on q1; with gravity it does """
+    f_no_g = sweep(set_A(g=0.0), q1=[0, 45, 90], q2=60).f1
+    f_g = sweep(set_A(), q1=[0, 45, 90], q2=60).f1
+    assert np.ptp(f_no_g) < 1e-10
+    assert np.ptp(f_g) > 1e-3

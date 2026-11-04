@@ -7,6 +7,7 @@
 //   figure-panel.js  figure picker, settings, run, Plotly chart (centre bottom)
 //   figures.js       figure library; charts.js chart builders; settings.js settings form
 //   drawer.js        explanation and Point card (right)
+//   exports.js       export menu (chart, thesis figure, CSV, arm, session)
 //   ui.js            tooltips, error toast, file helpers
 //
 // Linked views: hovering a point of the figure draws its arm as a ghost in the arm view;
@@ -16,7 +17,9 @@
 import { call, onStatus, latestOnly, debounce } from "./python.js";
 import { buildForm, readValues, writeValues, showErrors, markChanged, format } from "./builder.js";
 import { initArmView, drawArm, setPlaying, setGhost, renderKpis, infoText } from "./armview.js";
-import { initFigurePanel, setFiguresReady, armChanged, setPinned } from "./figure-panel.js";
+import { initFigurePanel, setFiguresReady, armChanged, setPinned, figureState,
+         setFigureState } from "./figure-panel.js";
+import { initExports, enableExports } from "./exports.js";
 import { showPoint } from "./drawer.js";
 import { initTooltips, initToast, showError, downloadText, slug } from "./ui.js";
 
@@ -63,6 +66,10 @@ onStatus(async (msg) => {
               "Check the internet connection (Pyodide is loaded from cdn.jsdelivr.net) and reload.");
     return;
   }
+  if (state.figuresReady) {                    // packages loaded on demand later (matplotlib)
+    $("status").textContent = msg.step === "Packages loaded" ? "Ready" : `${msg.step}…`;
+    return;
+  }
   if (msg.step !== "Arm ready") {
     showStep(msg.step);
     return;
@@ -88,6 +95,7 @@ async function startArm() {
     .map(([key, p]) => `<option value="${key}">${key} · ${p.label}</option>`).join("");
   for (const id of ["preset", "reset-arm", "arm-name", "save-arm", "load-arm"]) $(id).disabled = false;
   applyReference({ key: "A", label: presets.A.label, params: presets.A.params });
+  enableExports();
   await refreshArm();
 }
 
@@ -241,14 +249,22 @@ function setPose(q1, q2) {
 // Linked views: hover (ghost) and pinned point
 // ---------------------------------------------------------------------------
 
+// Rows of a CSV computed elsewhere may lack the arm or the joint positions
+const hasPositions = (row) => row && ["x_elbow", "y_elbow", "x_tcp", "y_tcp"].every((c) => typeof row[c] === "number");
+const hasArm = (row) => row && [...state.fieldNames, "q1_deg", "q2_deg"].every((c) => typeof row[c] === "number");
+
 function onHover(row) {
-  setGhost(row ? [[0, 0], [row.x_elbow, row.y_elbow], [row.x_tcp, row.y_tcp]] : null);
+  setGhost(hasPositions(row) ? [[0, 0], [row.x_elbow, row.y_elbow], [row.x_tcp, row.y_tcp]] : null);
   if (!state.pinned) showPoint($("point"), row);
 }
 
 function onPin(row, index) {
   if (!row) {
     if (state.pinned) unpin();
+    return;
+  }
+  if (!hasArm(row)) {                    // nothing to show in the arm view: only the Point card
+    showPoint($("point"), row);
     return;
   }
   state.pinned = { row, index };
@@ -372,11 +388,12 @@ $("pin-use").addEventListener("click", useArm);
 $("pin-release").addEventListener("click", unpin);
 
 // Save / load arm (a small JSON file with every field and the name)
-$("save-arm").addEventListener("click", () => {
+function saveArm() {
   const { name, ...fields } = state.params;
   const file = { format: "n1-arm", version: 1, saved: new Date().toISOString(), name, params: fields };
   downloadText(`${slug(name)}.json`, JSON.stringify(file, null, 2) + "\n");
-});
+}
+$("save-arm").addEventListener("click", saveArm);
 $("load-arm").addEventListener("click", () => $("load-arm-file").click());
 $("load-arm-file").addEventListener("change", async (e) => {
   const file = e.target.files[0];
@@ -395,6 +412,42 @@ $("load-arm-file").addEventListener("change", async (e) => {
     showError(`${file.name} could not be read: ${err.error || err.message}`, err.details || "");
   }
 });
+
+// Session: arm (with its reference preset), pose, arm-view options, figure and settings
+function sessionData() {
+  const { name, ...fields } = state.params;
+  return {
+    arm: { name, params: fields }, reference: { key: state.reference.key, label: state.reference.label },
+    pose: state.pose, mode: state.mode, amplitude: state.amplitude, overlays: state.overlays,
+    figure: figureState(),
+  };
+}
+
+async function applySession(data, fileName) {
+  const params = { ...data.arm.params, name: data.arm.name };
+  const { result: check } = await call("check_arm", { params });
+  if (!check.ok) throw new Error(`the arm of the session is not valid. ${check.message}`);
+  const preset = state.presets[data.reference?.key];
+  applyReference(preset ? { key: data.reference.key, label: preset.label, params: preset.params }
+                        : { key: `file:${fileName}`, label: params.name, params: check.params });
+  state.params = { ...check.params };                // the session arm, maybe modified vs its preset
+  writeValues(state.params);
+  $("arm-name").value = state.params.name;
+  setPose(data.pose.q1, data.pose.q2);
+  state.mode = data.mode || 1;
+  state.amplitude = data.amplitude || state.amplitude;
+  $("amplitude").value = state.amplitude;
+  for (const m of [1, 2]) $(`mode-${m}`).classList.toggle("active", m === state.mode);
+  Object.assign(state.overlays, data.overlays || {});
+  for (const [id, key] of [["show-dimensions", "dimensions"], ["show-ellipse", "ellipse"],
+                           ["show-direction", "modeDirection"], ["show-commanded", "commanded"]]) {
+    $(id).checked = state.overlays[key];
+  }
+  $("exaggeration").value = state.overlays.exaggeration;
+  $("exaggeration-value").textContent = state.overlays.exaggeration;
+  afterArmChange(false);
+  if (data.figure) setFigureState(data.figure);
+}
 
 // Help popover, explanation drawer, Esc
 $("help-button").addEventListener("click", () => {
@@ -418,4 +471,5 @@ initTooltips();
 initToast();
 initArmView($("arm-svg"), dragTcp);
 initFigurePanel({ getArm: () => (state.builderValid ? state.params : null), onHover, onPin });
+initExports({ saveArm, sessionData, applySession });
 showPoint($("point"), null);

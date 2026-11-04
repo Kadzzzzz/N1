@@ -23,7 +23,9 @@
     <button id="save-arm" class="btn" disabled>Save arm</button>
     <button id="load-arm" class="btn" disabled>Load arm</button>
     <input id="load-arm-file" type="file" accept=".json,application/json" hidden>
-    <button class="btn" disabled data-tip="Exports arrive in milestone M3">Export</button>
+    <button id="export-button" class="btn" aria-haspopup="true" aria-expanded="false" disabled>Export
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 9 L12 15 L18 9"/></svg></button>
+    <input id="load-session-file" type="file" accept=".json,application/json" hidden>
     <button id="help-button" class="btn ghost icon" aria-label="Help" aria-expanded="false">?</button>
     <button id="drawer-toggle" class="btn ghost icon" aria-label="Show or hide the explanation panel"
             data-tip="Explanation panel">
@@ -32,6 +34,19 @@
     </button>
   </header>
   <div id="progress-line" class="progress-line"><div id="progress"></div></div>
+
+  <div id="export-menu" class="popover menu" hidden role="menu">
+    <div class="menu-group">Figure on screen</div>
+    <button class="menu-item" role="menuitem" data-export="chart-png">Chart as PNG</button>
+    <button class="menu-item" role="menuitem" data-export="chart-svg">Chart as SVG</button>
+    <button class="menu-item" role="menuitem" data-export="thesis-png" data-tip="Drawn by n1.plots, as main.py">Thesis figure as PNG</button>
+    <button class="menu-item" role="menuitem" data-export="thesis-pdf" data-tip="Drawn by n1.plots, as main.py">Thesis figure as PDF</button>
+    <button class="menu-item" role="menuitem" data-export="csv">Data as CSV</button>
+    <div class="menu-group">Arm and session</div>
+    <button class="menu-item" role="menuitem" data-export="arm">Arm as JSON</button>
+    <button class="menu-item" role="menuitem" data-export="session-save">Save session</button>
+    <button class="menu-item" role="menuitem" data-export="session-load">Load session</button>
+  </div>
 
   <div id="help" class="popover" hidden>
     <h3>How to use</h3>
@@ -130,9 +145,25 @@
         </div>
         <div class="figure-foot">
           <div id="figure-settings" class="settings"></div>
+          <div id="path-a" class="path-a" hidden>
+            <button id="run-quick" class="btn primary">Run quick</button>
+            <span id="quick-text" class="muted"></span>
+            <button id="run-full" class="btn">Run full</button>
+            <span id="full-text" class="muted"></span>
+          </div>
+          <div id="progress-a" class="progress-a" hidden>
+            <progress id="progress-bar" max="1" value="0"></progress>
+            <span id="progress-text"></span>
+            <button id="cancel-run" class="btn small-btn">Cancel</button>
+          </div>
           <div class="figure-actions">
             <span id="figure-note" class="muted"></span>
             <span class="spacer"></span>
+            <span id="loaded-badge" class="pin-badge" hidden><span id="loaded-text"></span>
+              <button id="loaded-clear" class="btn ghost small-btn" aria-label="Back to the computed figure">✕</button></span>
+            <button id="load-csv" class="btn ghost small-btn" disabled
+                    data-tip="Draw this figure from a CSV computed elsewhere (main.py, verification.py, N2/N3)">Load CSV</button>
+            <input id="load-csv-file" type="file" accept=".csv,text/csv" hidden>
             <button id="settings-reset" class="btn ghost small-btn" data-tip="Back to the settings of main.py">Defaults</button>
             <span id="figure-cost" class="muted"></span>
             <button id="run" class="btn primary" disabled>Run</button>

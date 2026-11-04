@@ -5,10 +5,16 @@
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs";
 
 // Modules of the n1 package. A static server cannot list a folder, so a new module of n1
-// must be added to this list. plots.py is not loaded yet (thesis exports, milestone M3).
-const N1_MODULES = ["__init__", "params", "kinematics", "model", "modal", "simulate", "sweeps"];
+// must be added to this list. Files are only written here; Python imports them when needed
+// (plots.py and matplotlib: at the first thesis-figure export).
+const N1_MODULES = ["__init__", "params", "kinematics", "model", "modal", "simulate", "sweeps", "plots"];
 
+// Packages loaded on demand, before the first call of a function of api.py
+const PACKAGES_FOR = { thesis_figure: ["matplotlib"] };
+
+let pyodide = null;
 let handle = null;            // api.handle, set when api.py is imported
+const loaded = new Set();     // packages already loaded on demand
 
 function status(step, extra = {}) {
   self.postMessage({ type: "status", step, ...extra });
@@ -24,7 +30,7 @@ async function fetchText(url) {
 async function start() {
   const t0 = performance.now();
   status("Loading Python");
-  const pyodide = await loadPyodide();
+  pyodide = await loadPyodide();
 
   status("Loading numpy, scipy");
   // the n1 sources are fetched while the packages load
@@ -55,6 +61,14 @@ self.onmessage = async (event) => {
   const { id, fn, args } = event.data;
   try {
     await ready;
+    for (const name of PACKAGES_FOR[fn] || []) {
+      if (!loaded.has(name)) {
+        status(`Loading ${name}`);
+        await pyodide.loadPackage([name]);
+        loaded.add(name);
+        status("Packages loaded");
+      }
+    }
     const t0 = performance.now();
     const json = handle(JSON.stringify({ fn, args }));
     const seconds = (performance.now() - t0) / 1000;

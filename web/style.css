@@ -321,3 +321,20 @@ input[type=checkbox] { accent-color: var(--accent); margin: 0 4px 0 0; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* export menu */
+.menu { top: 50px; right: 120px; width: 240px; padding: 6px; }
+.menu-group { font-size: 12px; font-weight: 600; color: var(--text-2); padding: 6px 8px 2px; }
+.menu-item {
+  display: block; width: 100%; text-align: left; font: inherit; border: none; background: none;
+  padding: 6px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text);
+}
+.menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--surface-2); }
+.menu-item:disabled { color: var(--text-3); cursor: default; }
+
+/* path A: run buttons and progress */
+.path-a, .progress-a { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.progress-a progress { width: 220px; height: 8px; accent-color: var(--accent); }
+.setting input[type=checkbox] { width: auto; height: auto; margin: 0 2px 0 4px; }
+.setting select { font: inherit; font-size: 12px; height: 24px; border: 1px solid var(--border);
+                  border-radius: var(--radius); background: var(--surface-2); }

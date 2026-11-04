@@ -344,6 +344,8 @@ def _plan(figure_id, p, s):
     if figure_id == "F6b":
         k = _values(s["k"])
         return [(p, dict(k1=k, k2=k))]
+    if figure_id in ("C1", "C2"):
+        return _custom_plan(figure_id, p, s)
     raise ValueError(f"unknown figure {figure_id!r}")
 
 
@@ -516,6 +518,290 @@ def _run_figure(figure_id, p, name, settings_json):
 
 
 # =============================================================================
+# Custom figures (C1 curve, C2 map): any sweep of one or two parameters
+# =============================================================================
+
+_SWEEPABLE_EXTRA = ["q1", "q2", "mass_factor", "stiffness_factor"]
+
+
+def custom_options():
+    """What a custom figure can sweep (q1, q2 [deg], ArmParams fields, factors) and plot
+    (numeric columns of sweeps.evaluate)."""
+    if not _n1:
+        load_figures()
+    fields = [f for f in ArmParams.field_names() if f != "name"]
+    df = _n1["sweep"](preset("A"), q2=90.0)
+    # is_numeric_dtype works with pandas 2 (venv) and 3 (Pyodide, where text columns have a
+    # string dtype that np.issubdtype does not understand)
+    from pandas.api.types import is_numeric_dtype, is_bool_dtype
+    columns = [c for c in df.columns if is_numeric_dtype(df[c]) and not is_bool_dtype(df[c])]
+    return {"params": _SWEEPABLE_EXTRA[:2] + fields + _SWEEPABLE_EXTRA[2:], "columns": columns}
+
+
+def _column_of(param):
+    """Column of the table that holds a swept parameter: q1 -> q1_deg, others: same name."""
+    return {"q1": "q1_deg", "q2": "q2_deg"}.get(param, param)
+
+
+def _custom_plan(figure_id, p, s):
+    if figure_id == "C1":
+        kwargs = {s["x"]["name"]: _values(s["x"])}
+        if s.get("by") and s["by"].get("name"):
+            kwargs[s["by"]["name"]] = _values(s["by"]["values"])
+    else:
+        kwargs = {s["x"]["name"]: _values(s["x"]), s["y"]["name"]: _values(s["y"])}
+    if len(set(kwargs)) < (2 if figure_id == "C2" or len(kwargs) == 2 else 1):
+        raise ValueError("custom figure: choose two different parameters")
+    return [(p, kwargs)]
+
+
+def _figure_C1(p, s, sweeps):
+    df = sweeps[0]
+    missing = [c for c in s["columns"] if c not in df.columns]
+    if missing:
+        raise ValueError(f"unknown column(s) {missing}")
+    by = s.get("by") or {}
+    return {"main": df}, {"x": _column_of(s["x"]["name"]), "y": s["columns"],
+                          "by": _column_of(by["name"]) if by.get("name") else None,
+                          "logx": bool(s["x"].get("log"))}
+
+
+def _figure_C2(p, s, sweeps):
+    df = sweeps[0]
+    if s["z"] not in df.columns:
+        raise ValueError(f"unknown column {s['z']!r}")
+    x, y = _column_of(s["x"]["name"]), _column_of(s["y"]["name"])
+    return {"main": df}, {"x": x, "y": y, "z": s["z"], "grid": _grid(df, x, y, s["z"]),
+                          "logx": bool(s["x"].get("log")), "logy": bool(s["y"].get("log"))}
+
+
+_FIGURES.update({"C1": _figure_C1, "C2": _figure_C2})
+
+
+# =============================================================================
+# Verification, path A (V1, V2, V3): the computations of verification.py
+# =============================================================================
+# The page runs one simulation per request (verification_point), so that it can show the
+# progress and cancel between two simulations, then assembles the table
+# (verification_table). Grids: "full" = verification.py, "quick" = reduced (< 1 min).
+
+_CONFIGS_FULL = [(q2, m) for m in (0, 16) for q2 in (0, 90, 150)]   # (elbow angle [deg], payload [kg])
+_CONFIGS_QUICK = [(0, 16), (150, 16)]
+SHOULDER_MAX_SPEED = np.radians(120)                                # UR16e datasheet, 120 deg/s
+
+
+def _config_name(q2, m):
+    return f"q2 = {q2} deg, {m} kg"
+
+
+def verification_plan(kind, grid):
+    """List of the simulations of V1, V2 or V3 ("quick" or "full" grid), in the order of
+    verification.py."""
+    if kind == "V1":
+        q1s, q2s, payloads = (([-45, 0, 45], np.linspace(-150, 150, 13), [0, 8, 16]) if grid == "full"
+                              else ([0], np.linspace(-150, 150, 13), [16]))
+        tasks = [{"q1": float(a), "q2": float(b), "m_P": float(m)}
+                 for a in q1s for b in q2s for m in payloads]          # order of sweep()
+    elif kind == "V2":
+        configs = _CONFIGS_FULL if grid == "full" else _CONFIGS_QUICK
+        tasks = [{"q2": q2, "m_P": m, "amplitude_mm": a} for q2, m in configs for a in (1, 3, 10, 30, 100)]
+    elif kind == "V3":
+        configs = _CONFIGS_FULL if grid == "full" else _CONFIGS_QUICK
+        ratios = (0.02, 0.05, 0.1, 0.2, 0.3) if grid == "full" else (0.05, 0.1, 0.3)
+        tasks = [{"q2": q2, "m_P": m, "ratio": r} for q2, m in configs for r in ratios]
+    else:
+        raise ValueError(f"unknown verification {kind!r}")
+    return {"tasks": tasks}
+
+
+def verification_point(kind, params, task):
+    """One simulation of V1, V2 or V3 -> one row (same columns as verification.py)."""
+    from n1.modal import tcp_mode_shape
+    from n1.simulate import nonlinear_frequencies, rotating_frequencies
+    p = _arm(params)
+    if kind == "V1":
+        def fft_frequencies(arm, q):
+            _, phi = modal_analysis(q, arm)
+            f = nonlinear_frequencies(q, arm, qd0=0.02 * (phi[:, 0] + phi[:, 1]))
+            return {"f1_fft": f[0], "f2_fft": f[1]}
+        if not _n1:
+            load_figures()
+        df = _n1["sweep"](p, q1=task["q1"], q2=task["q2"], m_P=task["m_P"], extra=fft_frequencies)
+        return _plain(df.iloc[0].to_dict())
+    q2, m = task["q2"], task["m_P"]
+    if kind == "V2":
+        arm, q = p.with_(m_P=m), np.radians([0.0, q2])
+        f, phi = modal_analysis(q, arm)
+        U1 = np.linalg.norm(tcp_mode_shape(q, phi, arm)[:, 0])
+        alpha0 = task["amplitude_mm"] * 1e-3 / U1 * phi[:, 0]
+        fA = nonlinear_frequencies(q, arm, alpha0=alpha0, n_modes=1)[0]
+        return _plain({"config": _config_name(q2, m), "amplitude_mm": task["amplitude_mm"],
+                       "error_f1": abs(fA / f[0] - 1)})
+    if kind == "V3":
+        arm = p.with_(m_P=m, g=0.0)
+        f, _ = modal_analysis(np.radians([0.0, q2]), arm)
+        omega_1 = 2 * np.pi * f[0]
+        fA = rotating_frequencies(np.radians(q2), arm, task["ratio"] * omega_1)
+        return _plain({"config": _config_name(q2, m), "speed_ratio": task["ratio"], "omega_1": omega_1,
+                       "error_f1": abs(fA[0] / f[0] - 1), "error_f2": abs(fA[1] / f[1] - 1)})
+    raise ValueError(f"unknown verification {kind!r}")
+
+
+def _verification_figure(kind, df):
+    """Table and chart data of V1, V2, V3 from the rows (computed or loaded from a CSV)."""
+    if kind == "V1":
+        extras = {"pairs": [{"name": name, "ref": df[ref].to_numpy(), "check": df[chk].to_numpy(),
+                             "error": (np.abs(df[chk] - df[ref]) / np.abs(df[ref])).to_numpy()}
+                            for ref, chk, name in (("f1", "f1_fft", "mode 1"), ("f2", "f2_fft", "mode 2"))]}
+        return df, extras
+    if kind == "V3" and "error_max" not in df:
+        df = df.copy()
+        df["error_max"] = df[["error_f1", "error_f2"]].max(axis=1)
+    x, y = ("amplitude_mm", "error_f1") if kind == "V2" else ("speed_ratio", "error_max")
+    extras = {"x": x, "y": y, "y_plot": np.clip(df[y].to_numpy(), 1e-9, None), "threshold": 0.01}
+    if kind == "V3":
+        real = SHOULDER_MAX_SPEED / df["omega_1"].min()
+        extras["band"] = [0.02, real]
+        extras["band_label"] = f"UR16e shoulder <= 120 deg/s (<= {real:.2f})"
+    return df, extras
+
+
+def verification_table(kind, params, rows, grid="full"):
+    """Rows of verification_point -> {"tables", "extras", "meta"} like run_figure."""
+    import pandas as pd
+    df, extras = _verification_figure(kind, pd.DataFrame(rows))
+    meta = {"figure": kind, "arm": _arm(params).to_dict(), "settings": {"grid": grid}}
+    return {"tables": {"main": _table(df, meta)}, "extras": _plain(extras), "meta": _plain(meta)}
+
+
+# =============================================================================
+# Results loaded from a CSV (computed elsewhere: main.py, verification.py, later N2/N3)
+# =============================================================================
+
+REQUIRED = {
+    "F1": ["q2_deg", "m_P", "f1", "f2"], "F2a": ["M11", "f1", "e11", "k1"],
+    "F2b": ["f1", "f_sh", "f_el", "e11"], "F3a": ["q2_deg", "f1", "e11", "e21"],
+    "F3b": ["q2_deg", "m_P", "e11"], "F4": ["mass_factor", "stiffness_factor", "m_P", "f1"],
+    "F5": ["q1_deg", "q2_deg", "x_tcp", "y_tcp", "f1"], "G1": ["q1_deg", "k1", "f1_gravity_ratio"],
+    "F6a": ["k1", "k2", "m_P", "f1", "f2", "f_sh", "f_el"], "F6b": ["k1", "k2", "f1", "e11"],
+    "V1": ["f1", "f2", "f1_fft", "f2_fft"], "V2": ["config", "amplitude_mm", "error_f1"],
+    "V3": ["config", "speed_ratio", "omega_1", "error_f1", "error_f2"],
+}
+
+
+def load_results(figure_id, csv_text, params, settings):
+    """Draws a figure from a CSV file: the columns of REQUIRED[figure_id] must be present.
+    Comment lines starting with # (written by the CSV export) are skipped."""
+    import io
+    import pandas as pd
+    df = pd.read_csv(io.StringIO(csv_text), comment="#")
+    missing = [c for c in REQUIRED.get(figure_id, []) if c not in df.columns]
+    if missing:
+        raise ValueError(f"the file lacks the column(s) {missing} needed by {figure_id}")
+    p = _arm(params)
+    meta = {"figure": figure_id, "arm": p.to_dict(), "settings": settings, "source": "csv"}
+    if figure_id in ("V1", "V2", "V3"):
+        df, extras = _verification_figure(figure_id, df)
+        tables = {"main": df}
+    elif figure_id == "G1":
+        tables, extras = {"main": df}, {"grid": _grid(df, "q1_deg", "k1", "f1_gravity_ratio")}
+    else:
+        if not _n1:
+            load_figures()
+        tables, extras = _FIGURES[figure_id](p, settings, [df])
+    return {"tables": {k: _table(v, meta) for k, v in tables.items()}, "extras": _plain(extras),
+            "meta": _plain(meta)}
+
+
+# =============================================================================
+# Exports: CSV with a header, thesis figure drawn by n1.plots
+# =============================================================================
+
+def _frame(table):
+    import pandas as pd
+    return pd.DataFrame(table["rows"], columns=table["columns"])
+
+
+def export_csv(figure_id, question, table, meta):
+    """The table as CSV, after comment lines (date, figure, arm, settings) so that the figure
+    can be reproduced from the file alone. load_results skips these lines."""
+    import datetime
+    header = [f"# N1 Arm Explorer export, {datetime.datetime.now().isoformat(timespec='seconds')}",
+              f"# figure: {figure_id} - {question}",
+              f"# arm: {json.dumps(meta.get('arm'))}",
+              f"# settings: {json.dumps(meta.get('settings'))}"]
+    return "\n".join(header) + "\n" + _frame(table).to_csv(index=False)
+
+
+def thesis_figure(figure_id, tables, params, settings, fmt="png"):
+    """The figure drawn by n1.plots with the same call as main.py / verification.py, as PNG or
+    PDF bytes in base64 (the worker loads matplotlib before the first call)."""
+    import base64
+    import io
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from n1 import plots
+    plots.use_style()
+    df = _frame(tables["main"])
+    p = _arm(params)
+    s = settings or {}
+    if figure_id == "F1":
+        fig = plots.lines(df, "q2_deg", ["f1", "f2"], by="m_P", ylabel="natural frequency [Hz]")
+    elif figure_id == "F2a":
+        fig = plots.inertia_collapse(df, mode=1, joint=1)
+    elif figure_id == "F2b":
+        fig = plots.first_mode_bounds(df)
+    elif figure_id == "F3a":
+        fig = plots.energy_budget(df, mode=1, label_column="q2_deg")
+    elif figure_id == "F3b":
+        fig = plots.colormap(df, "q2_deg", "m_P", "e11", contours=[0.5], cmap="PuOr", vmin=0, vmax=1,
+                             zlabel="shoulder share of the strain energy of mode 1 [-]")
+    elif figure_id == "F4":
+        fig = plots.iso_frequency(df, by="m_P", mark_x=float(s.get("mark_x", 0.8)))
+    elif figure_id == "F5":
+        arms = _frame(tables["arms"]) if "arms" in tables else None
+        fig = plots.workspace(df, f="f1", arms=arms)
+    elif figure_id == "F6a":
+        fig = plots.stiffness_curves(df, by="m_P")
+    elif figure_id == "F6b":
+        fig = plots.stiffness_map(df, f="f1", nominal=(p.k1, p.k2), box=tuple(s.get("box", (6e3, 1e5))))
+    elif figure_id == "G1":
+        fig = plots.colormap(df, "q1_deg", "k1", "f1_gravity_ratio", cmap="RdBu", center=1.0,
+                             vmin=0.5, vmax=1.5, contours=[0.9, 0.99, 1.01, 1.1], logy=True,
+                             zlabel=r"$f_1$ with gravity / $f_1$ without gravity [-]")
+    elif figure_id == "V1":
+        fig = plots.parity(df, [("f1", "f1_fft"), ("f2", "f2_fft")], names=["mode 1", "mode 2"],
+                           xlabel="modal analysis (path B) [Hz]", ylabel="simulation + FFT (path A) [Hz]")
+    elif figure_id == "V2":
+        fig = plots.validity(df, "amplitude_mm", "error_f1", by="config",
+                             xlabel="vibration amplitude at the TCP [mm]",
+                             title="Small-vibration assumption (mode 1)")
+    elif figure_id == "V3":
+        if "error_max" not in df:
+            df["error_max"] = df[["error_f1", "error_f2"]].max(axis=1)
+        real = SHOULDER_MAX_SPEED / df["omega_1"].min()
+        fig = plots.validity(df, "speed_ratio", "error_max", by="config", band=(0.02, real),
+                             band_label=f"UR16e shoulder <= 120 deg/s (<= {real:.2f})",
+                             xlabel=r"shoulder speed / $\omega_1$ [-]",
+                             title="Frozen-configuration assumption (worst of modes 1, 2)")
+    elif figure_id == "C1":
+        by = s.get("by") or {}
+        fig = plots.lines(df, _column_of(s["x"]["name"]), s["columns"],
+                          by=_column_of(by["name"]) if by.get("name") else None, logx=bool(s["x"].get("log")))
+    elif figure_id == "C2":
+        fig = plots.colormap(df, _column_of(s["x"]["name"]), _column_of(s["y"]["name"]), s["z"],
+                             logy=bool(s["y"].get("log")))
+    else:
+        raise ValueError(f"no thesis figure for {figure_id!r}")
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format=fmt, bbox_inches="tight")
+    plt.close(fig)
+    return {"base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
+            "mime": "application/pdf" if fmt == "pdf" else "image/png"}
+
+
+# =============================================================================
 # Entry point
 # =============================================================================
 
@@ -529,6 +815,13 @@ FUNCTIONS = {
     "load_figures": load_figures,
     "run_figure": run_figure,
     "estimate_cost": estimate_cost,
+    "custom_options": custom_options,
+    "verification_plan": verification_plan,
+    "verification_point": verification_point,
+    "verification_table": verification_table,
+    "load_results": load_results,
+    "export_csv": export_csv,
+    "thesis_figure": thesis_figure,
 }
 
 

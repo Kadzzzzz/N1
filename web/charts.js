@@ -410,3 +410,138 @@ export function buildF6b(result, ctx) {
     yaxis: axis("elbow stiffness k2 [N m/rad]", { type: "log", range: span, showgrid: false, exponentformat: "power",
                                                   scaleanchor: "x" }) } };
 }
+
+// ---------------------------------------------------------------------------
+// V1: plots.parity(df, [("f1", "f1_fft"), ("f2", "f2_fft")], names=["mode 1", "mode 2"])
+// ---------------------------------------------------------------------------
+
+const PARITY = [{ color: "#2e6f9e", symbol: "circle" }, { color: "#c8553d", symbol: "square" }];
+
+export function buildV1(result, ctx) {
+  const data = prepare(result);
+  const { rows } = data;
+  const pairs = result.extras.pairs;
+  const all = range(rows.length);
+  const values = pairs.flatMap((p) => [...p.ref, ...p.check]);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const traces = [{ type: "scatter", mode: "lines", x: [low, high], y: [low, high], name: "identity",
+                    line: { color: "#808080", width: 1 }, hoverinfo: "skip" }];
+  pairs.forEach((pair, k) => {
+    const style = { color: PARITY[k].color, symbol: PARITY[k].symbol, size: 7 };
+    const common = { type: "scatter", mode: "markers", name: pair.name, legendgroup: pair.name, customdata: all,
+                     marker: style,
+                     text: all.map((i) => `${pair.name}: path B ${fmt(pair.ref[i])} Hz, path A ${fmt(pair.check[i])} Hz` +
+                                          `<br>relative error ${pair.error[i].toExponential(1)}<br>` + hoverText(rows[i], data.varying)),
+                     hovertemplate: "%{text}<extra></extra>" };
+    traces.push({ ...common, x: pair.ref, y: pair.check });
+    traces.push({ ...common, x: pair.ref, y: pair.error, xaxis: "x2", yaxis: "y2", showlegend: false });
+  });
+  const k = ctx.pinned;
+  if (k !== null && rows[k]) {
+    traces.push({ type: "scatter", mode: "markers", x: [pairs[0].ref[k]], y: [pairs[0].check[k]], showlegend: false,
+                  hoverinfo: "skip", marker: { size: 14, color: "rgba(0,0,0,0)", line: { color: COLORS.accent, width: 2.5 } } });
+  }
+  return { traces, layout: {
+    ...baseLayout(), legend: { x: 0.01, y: 0.99, bgcolor: "rgba(255,255,255,0.8)" },
+    xaxis: axis("modal analysis (path B) [Hz]", { domain: [0, 0.44] }),
+    yaxis: axis("simulation + FFT (path A) [Hz]", { scaleanchor: "x" }),
+    xaxis2: axis("modal analysis (path B) [Hz]", { domain: [0.56, 1] }),
+    yaxis2: axis("relative error [-]", { anchor: "x2", type: "log", exponentformat: "power", dtick: 1 }) } };
+}
+
+// ---------------------------------------------------------------------------
+// V2, V3: plots.validity(df, x, y, by="config", band=..., threshold=0.01)
+// ---------------------------------------------------------------------------
+
+const MARKERS = ["circle", "square", "triangle-up", "diamond", "triangle-down", "cross"];
+
+function buildValidity(result, xlabel) {
+  const { rows } = prepare(result);
+  const ex = result.extras;
+  const configs = [...new Set(rows.map((r) => r.config))];                 // order of the table
+  const colors = configs.map((_, g) => familyColors(configs.length)[configs.length - 1 - g]); // 0 -> 0.85
+  const traces = [];
+  if (ex.band) {
+    traces.push({ type: "scatter", mode: "lines", x: [ex.band[0], ex.band[1], ex.band[1], ex.band[0], ex.band[0]],
+                  y: [1e-12, 1e-12, 1e3, 1e3, 1e-12], fill: "toself", fillcolor: COLORS.band,
+                  line: { width: 0 }, name: ex.band_label, hoverinfo: "skip" });
+  }
+  configs.forEach((config, g) => {
+    const idx = range(rows.length).filter((i) => rows[i].config === config).sort((a, b) => rows[a][ex.x] - rows[b][ex.x]);
+    traces.push({ type: "scatter", mode: "lines+markers", name: config, x: idx.map((i) => rows[i][ex.x]),
+                  y: idx.map((i) => ex.y_plot[i]), line: { color: colors[g], width: 2 },
+                  marker: { color: colors[g], symbol: MARKERS[g % MARKERS.length], size: 7 },
+                  text: idx.map((i) => `${config}<br>${ex.x} = ${fmt(rows[i][ex.x])}<br>${ex.y} = ${rows[i][ex.y].toExponential(2)}`),
+                  hovertemplate: "%{text}<extra></extra>" });
+  });
+  const xs = [...new Set(rows.map((r) => r[ex.x]))].sort((a, b) => a - b);
+  const ys = ex.y_plot;
+  traces.push({ type: "scatter", mode: "lines", x: [xs[0] / 1.2, xs[xs.length - 1] * 1.2], y: [ex.threshold, ex.threshold],
+                name: `${Math.round(100 * ex.threshold)}% error`, line: { color: COLORS.strain, dash: "dash", width: 1.5 },
+                hoverinfo: "skip" });
+  const yRange = [Math.log10(Math.min(...ys, ex.threshold) / 2), Math.log10(Math.max(...ys, ex.threshold) * 2)];
+  return { traces, layout: {
+    ...baseLayout(),
+    xaxis: axis(xlabel, { type: "log", tickvals: xs, ticktext: xs.map((v) => fmt(v)),
+                          range: [Math.log10(xs[0] / 1.2), Math.log10(xs[xs.length - 1] * 1.2)] }),
+    yaxis: axis("relative error of path B [-]", { type: "log", range: yRange, exponentformat: "power", dtick: 1 }) } };
+}
+
+export function buildV2(result) {
+  return buildValidity(result, "vibration amplitude at the TCP [mm]");
+}
+
+export function buildV3(result) {
+  return buildValidity(result, "shoulder speed / ω1 [-]");
+}
+
+// ---------------------------------------------------------------------------
+// C1 custom curve (plots.lines), C2 custom map (plots.colormap)
+// ---------------------------------------------------------------------------
+
+export function buildC1(result, ctx) {
+  const data = prepare(result);
+  const { rows } = data;
+  const ex = result.extras;
+  const groups = ex.by ? [...new Set(rows.map((r) => r[ex.by]))].sort((a, b) => a - b) : [null];
+  const colors = ex.by ? familyColors(groups.length) : ["#000000"];
+  const dashes = ["solid", "dash", "dot", "dashdot"];
+  const traces = [];
+  groups.forEach((value, g) => {
+    const idx = range(rows.length).filter((i) => value === null || rows[i][ex.by] === value)
+      .sort((a, b) => rows[a][ex.x] - rows[b][ex.x]);
+    ex.y.forEach((col, c) => {
+      traces.push({ type: "scatter", mode: "lines", x: idx.map((i) => rows[i][ex.x]), y: idx.map((i) => rows[i][col]),
+                    line: { color: colors[g], dash: dashes[c % 4], width: 2 },
+                    name: value === null ? col : `${ex.by} = ${fmt(value)}`, legendgroup: `g${g}`,
+                    showlegend: value === null || c === 0, customdata: idx,
+                    text: idx.map((i) => `${col} = ${fmt(rows[i][col])}<br>` + hoverText(rows[i], data.varying)),
+                    hovertemplate: "%{text}<extra></extra>" });
+    });
+  });
+  if (ex.by && ex.y.length > 1) {
+    ex.y.forEach((col, c) => traces.push(legendEntry(col, { mode: "lines", line: { color: COLORS.grey, dash: dashes[c % 4], width: 2 } })));
+  }
+  const all = range(rows.length);
+  traces.push(...points(all.map((i) => rows[i][ex.x]), all.map((i) => rows[i][ex.y[0]]), all, data, ctx).slice(1));
+  return { traces, layout: { ...baseLayout(), xaxis: axis(ex.x, { type: ex.logx ? "log" : "linear" }),
+                             yaxis: axis(ex.y.join(", ")) } };
+}
+
+export function buildC2(result, ctx) {
+  const data = prepare(result);
+  const { rows } = data;
+  const ex = result.extras;
+  const z = ex.grid.z.flat().filter((v) => v !== null);
+  const zmin = Math.min(...z);
+  const zmax = Math.max(...z);
+  const all = range(rows.length);
+  const traces = [
+    filled(ex.grid, COLORSCALES.viridis, zmin, zmax, (zmax - zmin) / 20 || 1, colorbar(ex.z)),
+    ...points(all.map((i) => rows[i][ex.x]), all.map((i) => rows[i][ex.y]), all, data, ctx),
+  ];
+  return { traces, layout: { ...baseLayout(),
+    xaxis: axis(ex.x, { type: ex.logx ? "log" : "linear", showgrid: false }),
+    yaxis: axis(ex.y, { type: ex.logy ? "log" : "linear", showgrid: false }) } };
+}

@@ -290,3 +290,98 @@ def test_T18_estimate_cost_and_cache():
     assert again["points_to_compute"] == 0 and again["seconds"] == 0
     g1 = call("estimate_cost", figure_id="G1", params="A", settings=SETTINGS["G1"])
     assert g1["points"] == 2 * 7 * 7                          # with and without gravity
+
+
+# ---------------------------------------------------------------------------
+# Custom figures
+# ---------------------------------------------------------------------------
+
+def test_T19_custom_curve_and_map():
+    """ C1: sweep of one parameter (+ a family); C2: map over two parameters """
+    s1 = {"x": {"name": "k2", "start": 5e3, "stop": 5e4, "num": 5, "log": True},
+          "by": {"name": "m_P", "values": [0, 16]}, "columns": ["f1", "f2"]}
+    out = call("run_figure", figure_id="C1", params="A", settings=s1)
+    df = sweep(set_A(), k2=np.geomspace(5e3, 5e4, 5), m_P=[0, 16])
+    assert column(out["tables"]["main"], "f1") == pytest.approx(df["f1"].to_numpy())
+    assert out["extras"]["x"] == "k2" and out["extras"]["by"] == "m_P"
+    s2 = {"x": {"name": "q1", "start": -90, "stop": 90, "num": 5},
+          "y": {"name": "q2", "start": 0, "stop": 150, "num": 4}, "z": "f1"}
+    out = call("run_figure", figure_id="C2", params="A", settings=s2)
+    assert np.array(out["extras"]["grid"]["z"]).shape == (4, 5)
+    with pytest.raises(ValueError):
+        api.run_figure("C1", "A", {**s1, "columns": ["nope"]})
+    options = call("custom_options")
+    assert "k1" in options["params"] and "f1" in options["columns"]
+
+
+# ---------------------------------------------------------------------------
+# Verification (path A), one simulation per request
+# ---------------------------------------------------------------------------
+
+def test_T20_verification_plans():
+    """ Full grids = verification.py (117, 30, 30 simulations); quick grids smaller """
+    counts = {(k, g): len(call("verification_plan", kind=k, grid=g)["tasks"])
+              for k in ("V1", "V2", "V3") for g in ("quick", "full")}
+    assert counts == {("V1", "quick"): 13, ("V1", "full"): 117, ("V2", "quick"): 10,
+                      ("V2", "full"): 30, ("V3", "quick"): 6, ("V3", "full"): 30}
+    tasks = call("verification_plan", kind="V1", grid="full")["tasks"]
+    assert tasks[:2] == [{"q1": -45.0, "q2": -150.0, "m_P": 0.0}, {"q1": -45.0, "q2": -150.0, "m_P": 8.0}]
+
+
+def test_T21_verification_points_as_verification_py():
+    """ One simulation of V1 and V2: same numbers as the code of verification.py """
+    from n1.modal import tcp_mode_shape
+    from n1.simulate import nonlinear_frequencies
+    row = call("verification_point", kind="V1", params="A", task={"q1": 0.0, "q2": 90.0, "m_P": 16.0})
+    assert row["f1_fft"] == pytest.approx(row["f1"], rel=1e-5)
+    assert row["f1"] == pytest.approx(4.6023, abs=1e-4)
+    row = call("verification_point", kind="V2", params="A", task={"q2": 150, "m_P": 16, "amplitude_mm": 30})
+    arm, q = set_A(m_P=16), np.radians([0.0, 150])
+    f, phi = modal_analysis(q, arm)
+    U1 = np.linalg.norm(tcp_mode_shape(q, phi, arm)[:, 0])
+    fA = nonlinear_frequencies(q, arm, alpha0=30e-3 / U1 * phi[:, 0], n_modes=1)[0]
+    assert row == {"config": "q2 = 150 deg, 16 kg", "amplitude_mm": 30, "error_f1": pytest.approx(abs(fA / f[0] - 1))}
+
+
+def test_T22_verification_table_V3():
+    """ error_max = worst of the two modes; real-speed band from the lowest omega_1 """
+    rows = [{"config": "a", "speed_ratio": 0.1, "omega_1": 20.0, "error_f1": 1e-3, "error_f2": 2e-3},
+            {"config": "b", "speed_ratio": 0.1, "omega_1": 50.0, "error_f1": 3e-4, "error_f2": 1e-4}]
+    out = call("verification_table", kind="V3", params="A", rows=rows)
+    assert column(out["tables"]["main"], "error_max") == pytest.approx([2e-3, 3e-4])
+    assert out["extras"]["band"] == pytest.approx([0.02, np.radians(120) / 20.0])
+
+
+# ---------------------------------------------------------------------------
+# CSV export / load, thesis figure
+# ---------------------------------------------------------------------------
+
+def test_T23_csv_export_and_load_round_trip():
+    """ Exported CSV (with its comment lines) loads back into the same table """
+    out = call("run_figure", figure_id="F1", params="A", settings=SETTINGS["F1"])
+    text = call("export_csv", figure_id="F1", question="q?", table=out["tables"]["main"], meta=out["meta"])
+    assert text.startswith("# N1 Arm Explorer export")
+    back = call("load_results", figure_id="F1", csv_text=text, params="A", settings=SETTINGS["F1"])
+    assert back["tables"]["main"]["columns"] == out["tables"]["main"]["columns"]
+    assert column(back["tables"]["main"], "f1") == pytest.approx(column(out["tables"]["main"], "f1"))
+    with pytest.raises(ValueError, match="lacks the column"):
+        api.load_results("F4", text, "A", {})
+
+
+def test_T24_thesis_figure_identical_to_plots():
+    """ PNG of thesis_figure = PNG of the same n1.plots call (as main.py) """
+    import base64, io
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from n1 import plots
+    out = call("run_figure", figure_id="F1", params="A", settings=SETTINGS["F1"])
+    png = base64.b64decode(call("thesis_figure", figure_id="F1", tables=out["tables"], params="A",
+                                settings=SETTINGS["F1"], fmt="png")["base64"])
+    plots.use_style()
+    df = sweep(set_A(), q2=np.linspace(-150, 150, 61), m_P=[0, 4, 8, 12, 16])
+    fig = plots.lines(df, "q2_deg", ["f1", "f2"], by="m_P", ylabel="natural frequency [Hz]")
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", bbox_inches="tight")
+    plt.close(fig)
+    assert png == buffer.getvalue()

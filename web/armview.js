@@ -200,8 +200,8 @@ function drawBase() {
 }
 
 function drawGravity(g) {
-  const x = view.x0 + view.side - 46;
-  const y = view.y0 + 12;
+  const x = view.x0 + view.side - 92;          // bottom right, clear of legend and colour bar
+  const y = view.y0 + view.side - 34;
   el("line", { x1: x, y1: y, x2: x, y2: y + 20, stroke: COLORS.joint, "stroke-width": 1.2 });
   el("path", { d: `M ${x - 3.5} ${y + 16} L ${x} ${y + 23} L ${x + 3.5} ${y + 16} Z`, fill: COLORS.joint });
   text(`g = ${fmt(g)} m/s²`, { x: x + 6, y: y + 14 });

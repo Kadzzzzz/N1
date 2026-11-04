@@ -5,11 +5,11 @@
 // poses are [[q1, q2], ...] in degrees. F2a and F2b use the data (and settings) of F1.
 
 import { buildF1, buildF2a, buildF2b, buildF3a, buildF3b, buildF4, buildF5, buildG1,
-         buildF6a, buildF6b } from "./charts.js";
+         buildF6a, buildF6b, buildV1, buildV2, buildV3, buildC1, buildC2 } from "./charts.js";
 
 export { viridis } from "./plot-style.js";
 
-export const GROUPS = ["Configuration", "Mass & stiffness", "Gravity"];
+export const GROUPS = ["Configuration", "Mass & stiffness", "Gravity", "Verification · path A", "Custom"];
 
 // Settings description: key -> {label, unit, type}
 const Q2_RANGE = { label: "elbow angle q2", unit: "deg", type: "range" };
@@ -110,6 +110,55 @@ export const FIGURES = {
     build: buildG1,
   },
 };
+
+// Path A (verification.py): never run automatically. quick / full: grids of
+// api.verification_plan, described here for the buttons.
+Object.assign(FIGURES, {
+  V1: {
+    id: "V1", group: "Verification · path A", path: "A", plot: "parity",
+    question: "Do path A and path B agree everywhere?",
+    hint: "Non-linear simulation + FFT against modal analysis: 117 configurations, gravity included.",
+    grids: { quick: "13 elbow angles, q1 = 0°, 16 kg", full: "3 × 13 × 3 configurations (verification.py)" },
+    build: buildV1,
+  },
+  V2: {
+    id: "V2", group: "Verification · path A", path: "A", plot: "validity",
+    question: "Up to which vibration amplitude is path B valid?",
+    hint: "Error grows like the amplitude squared; 1 % at about 70 mm in the worst case.",
+    grids: { quick: "q2 = 0° and 150°, 16 kg, 1 to 100 mm", full: "6 configurations × 5 amplitudes (verification.py)" },
+    build: buildV2,
+  },
+  V3: {
+    id: "V3", group: "Verification · path A", path: "A", plot: "validity",
+    question: "Up to which arm speed is path B valid?",
+    hint: "Error grows like (Ω/ω1)²; at most 0.25 % at the speeds of a UR16e.",
+    grids: { quick: "q2 = 0° and 150°, 16 kg, Ω/ω1 = 0.05, 0.1, 0.3",
+             full: "6 configurations × 5 speeds (verification.py)" },
+    build: buildV3,
+  },
+  C1: {
+    id: "C1", group: "Custom", path: "B", plot: "lines",
+    question: "Custom curve: any column against any swept parameter",
+    hint: "Pick the parameter to sweep, an optional family, and the columns to plot.",
+    settings: { x: { label: "sweep", type: "param" }, by: { label: "one curve per", type: "group" },
+                columns: { label: "plot", type: "columns" } },
+    defaults: { x: { name: "q2", start: -150, stop: 150, num: 61, log: false },
+                by: { name: "m_P", values: [0, 8, 16] }, columns: ["f1", "f2"] },
+    note: "other parameters: the arm of the builder, pose (0°, 90°)",
+    build: buildC1,
+  },
+  C2: {
+    id: "C2", group: "Custom", path: "B", plot: "colormap",
+    question: "Custom map: any column over two swept parameters",
+    hint: "Pick the two parameters of the plane and the column to colour.",
+    settings: { x: { label: "x", type: "param" }, y: { label: "y", type: "param" },
+                z: { label: "colour", type: "column" } },
+    defaults: { x: { name: "q2", start: -150, stop: 150, num: 31, log: false },
+                y: { name: "m_P", start: 0, stop: 16, num: 9, log: false }, z: "f1" },
+    note: "other parameters: the arm of the builder, pose (0°, 90°)",
+    build: buildC2,
+  },
+});
 
 // Figure whose settings (and data) a figure uses: F2a and F2b -> F1
 export function settingsOwner(id) {

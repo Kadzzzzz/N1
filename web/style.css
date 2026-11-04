@@ -89,7 +89,7 @@ p { margin: 0 0 8px; }
   display: flex; flex-direction: column; gap: 12px; padding: 12px; min-height: 0; overflow-y: auto;
 }
 .arm-panel { flex: none; }
-.figure-panel { flex: none; height: 520px; }
+.figure-panel { flex: none; height: 600px; position: relative; }
 
 /* Below 1280 px the drawer floats over the page */
 @media (max-width: 1279px) {
@@ -235,7 +235,65 @@ input[type=checkbox] { accent-color: var(--accent); margin: 0 4px 0 0; }
   background: var(--surface); border: 1px solid var(--warn); color: var(--warn);
   border-radius: var(--radius); padding: 4px 12px; font-size: 12px;
 }
-.figure-foot { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.figure-foot { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.figure-actions { display: flex; align-items: center; gap: 12px; }
+.chart-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
+.chart-banner.clickable { cursor: pointer; }
+.chart-banner.clickable:hover { background: #FBF5EA; }
+
+/* figure picker */
+.figure-head { gap: 8px; }
+.picker-button { height: 30px; max-width: 100%; overflow: hidden; }
+.picker-button #figure-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker {
+  top: auto; right: auto; left: 16px; width: min(560px, calc(100% - 32px)); margin-top: 36px;
+  position: absolute; max-height: 440px; overflow-y: auto; padding: 8px;
+}
+.picker-group { font-size: 12px; font-weight: 600; color: var(--text-2); padding: 8px 8px 4px; }
+.picker-item {
+  display: grid; grid-template-columns: 36px 1fr; gap: 8px; width: 100%; text-align: left;
+  font: inherit; border: none; background: none; padding: 6px 8px; border-radius: var(--radius); cursor: pointer;
+}
+.picker-item:hover, .picker-item:focus-visible { background: var(--surface-2); }
+.picker-item-id { font-weight: 600; color: var(--accent); }
+.picker-item-question { display: block; color: var(--text); }
+.picker-item-hint { display: block; font-size: 12px; color: var(--text-3); }
+
+/* figure settings */
+.settings { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.setting { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.setting-label { color: var(--text-2); margin-right: 2px; }
+.setting input {
+  font: inherit; font-size: 12px; width: 56px; height: 24px; padding: 0 6px; text-align: right;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
+  font-variant-numeric: tabular-nums;
+}
+.setting input.short { width: 44px; }
+.setting input.wide { width: 170px; text-align: left; }
+.setting input.invalid { border-color: var(--danger); }
+
+/* pinned point badge (arm view) */
+.pin-badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; font-size: 12px;
+  border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft); color: var(--accent);
+}
+
+/* explanation drawer and Point card */
+.drawer-figure { font-size: 12px; font-weight: 600; color: var(--accent); }
+.drawer-question { font-size: 14px; margin: 2px 0 8px; }
+.explain { border-top: 1px solid var(--border); padding: 6px 0; }
+.explain > summary { cursor: pointer; font-size: 12px; font-weight: 600; list-style: none; }
+.explain > summary::-webkit-details-marker { display: none; }
+.explain > summary::before { content: "▸ "; color: var(--text-3); }
+.explain[open] > summary::before { content: "▾ "; }
+.explain p, .explain li { font-size: 12.5px; }
+.explain pre { font-size: 11px; background: var(--surface-2); padding: 8px; border-radius: var(--radius); overflow-x: auto; white-space: pre-wrap; }
+.explain code { font-size: 11.5px; }
+.point-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.point-head .section-title { flex: 1; margin: 0; }
+.point-list { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; margin: 4px 0 8px; font-size: 12px; }
+.point-list dt { color: var(--text-2); }
+.point-list dd { margin: 0; text-align: right; }
 
 /* ---------- popover, toast, tooltip ---------- */
 

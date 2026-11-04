@@ -3,14 +3,21 @@
 //
 //   python.js   worker connection (call, latestOnly, debounce)
 //   builder.js  arm builder form (left)
-//   armview.js  SVG drawing, mode animation, KPI strip (centre top)
-//   figures.js  figure library: settings and Plotly chart builders (centre bottom)
-//   ui.js       tooltips, error toast, file helpers
+//   armview.js       SVG drawing to scale, mode animation, KPI strip (centre top)
+//   figure-panel.js  figure picker, settings, run, Plotly chart (centre bottom)
+//   figures.js       figure library; charts.js chart builders; settings.js settings form
+//   drawer.js        explanation and Point card (right)
+//   ui.js            tooltips, error toast, file helpers
+//
+// Linked views: hovering a point of the figure draws its arm as a ghost in the arm view;
+// clicking it pins it: the arm view then shows that arm and pose (the builder is unchanged
+// until "Use this arm").
 
 import { call, onStatus, latestOnly, debounce } from "./python.js";
 import { buildForm, readValues, writeValues, showErrors, markChanged, format } from "./builder.js";
-import { initArmView, drawArm, setPlaying, renderKpis, infoText } from "./armview.js";
-import { FIGURES } from "./figures.js";
+import { initArmView, drawArm, setPlaying, setGhost, renderKpis, infoText } from "./armview.js";
+import { initFigurePanel, setFiguresReady, armChanged, setPinned } from "./figure-panel.js";
+import { showPoint } from "./drawer.js";
 import { initTooltips, initToast, showError, downloadText, slug } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -23,7 +30,8 @@ const state = {
   presets: {},              // api.presets()
   reference: null,          // {key, label, params}: preset or loaded file the arm is compared to
   params: null,             // current arm fields (numbers) + name
-  valid: false,
+  valid: false,             // the arm shown in the arm view is valid
+  builderValid: false,      // the arm of the builder is valid (the figures use it)
   pose: { q1: 0, q2: 90 },
   mode: 1,
   amplitude: 4,             // [deg] largest joint swing of the animation
@@ -31,8 +39,9 @@ const state = {
   lastPose: null,           // last api.pose_state result
   lastParams: null,         // arm of lastPose
   lastAnim: null,           // last api.mode_frames result
+  fieldNames: [],           // ArmParams fields (from api.field_specs)
   figuresReady: false,
-  figure: FIGURES.F1,
+  pinned: null,             // {row, index}: point of the figure shown in the arm view
 };
 
 // ---------------------------------------------------------------------------
@@ -65,8 +74,7 @@ onStatus(async (msg) => {
   showStep("Ready");
   $("status").textContent = `Python ready in ${(performance.now() / 1000).toFixed(1)} s`;
   setTimeout(() => $("progress-line").classList.add("done"), 400);
-  $("run").disabled = false;
-  runFigure();
+  setFiguresReady();
 });
 
 // Second loading step: builder and arm view (numpy + scipy only)
@@ -74,6 +82,7 @@ async function startArm() {
   const [{ result: presets }, { result: specs }] =
     await Promise.all([call("presets"), call("field_specs")]);
   state.presets = presets;
+  state.fieldNames = specs.map((s) => s.name);
   buildForm($("form"), specs, onFieldChange);
   $("preset").innerHTML = Object.entries(presets)
     .map(([key, p]) => `<option value="${key}">${key} · ${p.label}</option>`).join("");
@@ -103,7 +112,8 @@ function applyReference(reference) {
 function onFieldChange(name, commit) {
   const values = readValues();
   if (Object.values(values).some((v) => v === null)) {      // a field is not a number
-    setArmInvalid("Some fields are not numbers.");
+    state.builderValid = false;
+    if (!state.pinned) setArmInvalid("Some fields are not numbers.");
     return;
   }
   state.params = { ...values, name: $("arm-name").value };
@@ -118,7 +128,7 @@ function afterArmChange(commit = true) {
   $("arm-title").textContent = state.params.name;
   refreshArmSoon();
   // figures are heavier: they re-run when a slider is released, not while it moves
-  if (state.figuresReady && commit) runFigureSoon();
+  if (state.figuresReady && commit) armChanged();
 }
 
 function setArmInvalid(message) {
@@ -148,21 +158,36 @@ function renderDerived(summary) {
 // Arm view: check_arm + pose_state + mode_frames, latest request only
 // ---------------------------------------------------------------------------
 
+// Arm and pose shown in the arm view: the pinned point, or the builder
+function viewArm() {
+  if (!state.pinned) return { params: state.params, pose: state.pose };
+  const row = state.pinned.row;
+  const params = Object.fromEntries(state.fieldNames.map((k) => [k, row[k]]));
+  return { params: { ...params, name: row.name }, pose: { q1: row.q1_deg, q2: row.q2_deg } };
+}
+
 const refreshArm = latestOnly(async () => {
-  const params = state.params;
   try {
-    const { result: check, seconds: s1 } = await call("check_arm", { params });
+    // the builder arm is always checked (field messages, derived values, figures)
+    const { result: check, seconds: s1 } = await call("check_arm", { params: state.params });
+    state.builderValid = check.ok;
     if (!check.ok) {
       showErrors(check.errors);
-      setArmInvalid(check.message.split(": ").slice(1).join(": ") || check.message);
-      return;
+      $("derived").innerHTML = "";
+      if (!state.pinned) {
+        setArmInvalid(check.message.split(": ").slice(1).join(": ") || check.message);
+        return;
+      }
+    } else {
+      showErrors({});
+      renderDerived(check.summary);
     }
-    showErrors({});
+    // the arm shown: the pinned point (always valid, it was computed) or the builder
+    const { params, pose: viewPose } = viewArm();
     state.valid = true;
     $("arm-message").hidden = true;
-    renderDerived(check.summary);
 
-    const { q1, q2 } = state.pose;
+    const { q1, q2 } = viewPose;
     const { result: pose, seconds: s2 } = await call("pose_state",
       { params, q1_deg: q1, q2_deg: q2, exaggeration: state.overlays.exaggeration });
     const { result: anim, seconds: s3 } = await call("mode_frames",
@@ -193,7 +218,7 @@ function draw() {
 
 // Dragging the TCP: inverse kinematics on the current elbow branch, then a normal pose update
 const dragTcp = latestOnly(async (x, y) => {
-  if (!state.valid) return;
+  if (!state.valid || state.pinned) return;
   try {
     const { result } = await call("pose_from_tcp",
       { params: state.params, x, y, elbow_up: state.pose.q2 < 0 });
@@ -213,42 +238,57 @@ function setPose(q1, q2) {
 }
 
 // ---------------------------------------------------------------------------
-// Figure (M1: F1 only, re-run automatically when the arm changes)
+// Linked views: hover (ghost) and pinned point
 // ---------------------------------------------------------------------------
 
-const plotlyReady = new Promise((resolve) => {
-  if (window.Plotly) resolve();
-  else $("plotly-js").addEventListener("load", resolve);
-});
+function onHover(row) {
+  setGhost(row ? [[0, 0], [row.x_elbow, row.y_elbow], [row.x_tcp, row.y_tcp]] : null);
+  if (!state.pinned) showPoint($("point"), row);
+}
 
-const runFigure = latestOnly(async () => {
-  if (!state.valid) {
-    $("chart").classList.add("stale");
+function onPin(row, index) {
+  if (!row) {
+    if (state.pinned) unpin();
     return;
   }
-  const fig = state.figure;
-  $("run").disabled = true;
-  $("figure-cost").textContent = "Running…";
-  try {
-    const { result, seconds } = await call("run_figure",
-      { figure_id: fig.id, params: state.params, settings: fig.defaults });
-    await plotlyReady;
-    $("chart").querySelector(".empty")?.remove();
-    const { traces, layout } = fig.build(result);
-    await Plotly.react($("chart"), traces, layout, {
-      displaylogo: false, responsive: true,
-      modeBarButtons: [["toImage", "zoom2d", "resetScale2d"]],
-    });
-    $("chart").classList.remove("stale");
-    $("figure-cost").textContent = `${result.rows.length} points · ${seconds.toFixed(2)} s`;
-  } catch (err) {
-    $("figure-cost").textContent = "Failed";
-    showError(`${fig.id} failed: ${err.error}`, err.details);
-  } finally {
-    $("run").disabled = false;
+  state.pinned = { row, index };
+  const parts = [`q1 = ${fmtShort(row.q1_deg)}°`, `q2 = ${fmtShort(row.q2_deg)}°`, `${fmtShort(row.m_P)} kg`];
+  for (const [c, name] of [["mass_factor", "mass ×"], ["stiffness_factor", "stiffness ×"]]) {
+    if (c in row) parts.push(`${name}${fmtShort(row[c])}`);
   }
-});
-const runFigureSoon = debounce(runFigure, 300);
+  $("pin-text").textContent = `Pinned: ${parts.join(", ")}`;
+  $("pin-badge").hidden = false;
+  setPoseControls(false);
+  showPoint($("point"), row, { pinned: true, onUse: useArm, onRelease: unpin });
+  setPinned(index);
+  refreshArm();
+}
+
+function unpin() {
+  state.pinned = null;
+  $("pin-badge").hidden = true;
+  setPoseControls(true);
+  showPoint($("point"), null);
+  setPinned(null);
+  refreshArm();
+}
+
+// "Use this arm": the pinned arm and pose go into the builder
+function useArm() {
+  const row = state.pinned.row;
+  const params = Object.fromEntries(state.fieldNames.map((k) => [k, row[k]]));
+  state.params = { ...params, name: $("arm-name").value };
+  writeValues(state.params);
+  setPose(row.q1_deg, row.q2_deg);
+  unpin();
+  afterArmChange();
+}
+
+function setPoseControls(enabled) {
+  for (const id of ["q1", "q2", "q1-slider", "q2-slider"]) $(id).disabled = !enabled;
+}
+
+const fmtShort = (v) => String(Number(Number(v).toPrecision(4)));
 
 // ---------------------------------------------------------------------------
 // Controls
@@ -328,7 +368,8 @@ $("arm-name").addEventListener("input", (e) => {
   state.params = { ...state.params, name: e.target.value };
   $("arm-title").textContent = e.target.value;
 });
-$("run").addEventListener("click", runFigure);
+$("pin-use").addEventListener("click", useArm);
+$("pin-release").addEventListener("click", unpin);
 
 // Save / load arm (a small JSON file with every field and the name)
 $("save-arm").addEventListener("click", () => {
@@ -376,3 +417,5 @@ document.addEventListener("keydown", (e) => {
 initTooltips();
 initToast();
 initArmView($("arm-svg"), dragTcp);
+initFigurePanel({ getArm: () => (state.builderValid ? state.params : null), onHover, onPin });
+showPoint($("point"), null);

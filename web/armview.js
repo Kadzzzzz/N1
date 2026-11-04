@@ -5,7 +5,7 @@
 // The axes are fixed (±1.5 m) while the arm fits in them, so that a longer link really looks
 // longer; they grow (by steps of 0.25 m) only for an arm that does not fit.
 
-import { viridis } from "./figures.js";
+import { viridis } from "./plot-style.js";
 
 const NS = "http://www.w3.org/2000/svg";
 export const VISUAL_PERIOD = 1.6;     // [s] one period of the animation on screen
@@ -27,6 +27,7 @@ let rafId = null;
 let animationStart = 0;
 let view = null;                      // {span, side, x0, y0}: world -> pixel mapping
 let dragging = false;
+let ghost = null;                     // [base, elbow, tcp] of the hovered figure point, or null
 
 export function initArmView(svgElement, dragCallback) {
   svg = svgElement;
@@ -101,6 +102,12 @@ export function drawArm(state, params, options, animation) {
   updateLoop();
 }
 
+// Thin outline of another configuration (the point hovered in the figure), or null
+export function setGhost(points) {
+  ghost = points;
+  render();
+}
+
 export function setPlaying(value) {
   playing = value;
   updateLoop();
@@ -145,6 +152,14 @@ function render() {
   else polyline(state.positions, { stroke: state.stable ? COLORS.joint : COLORS.danger, "stroke-width": 7 }, arm);
   drawBodies(arm, state, params);
   if (state.stable && options.modeDirection) drawModeDirection(state, options.mode);
+  if (ghost) {
+    polyline(ghost, { stroke: COLORS.accent, "stroke-width": 2, "stroke-dasharray": "6 3",
+                      opacity: 0.9, "pointer-events": "none" });
+    for (const point of ghost) {
+      const [x, y] = px(point);
+      el("circle", { cx: x, cy: y, r: 3, fill: COLORS.accent, "pointer-events": "none" });
+    }
+  }
   if (!options.invalid) drawHandle(state);
   drawLegend(options, state);
   if (anim) drawColorbar(options.mode);
@@ -350,6 +365,7 @@ function drawLegend(options, state) {
   }
   if (state.stable && options.ellipse) items.push(["static compliance", { stroke: COLORS.accent, "stroke-width": 6, opacity: 0.35 }]);
   if (anim) items.push(["TCP trace", { stroke: COLORS.accent, "stroke-width": 1.5 }]);
+  if (ghost) items.push(["hovered point of the figure", { stroke: COLORS.accent, "stroke-width": 2, "stroke-dasharray": "6 3" }]);
   const x = view.x0 + 8;
   let y = view.y0 + 8;
   const g = el("g", { "pointer-events": "none" });        // never in the way of the TCP handle

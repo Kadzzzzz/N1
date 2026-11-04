@@ -1,95 +1,117 @@
-// Figure library: one entry per figure (id, question, default settings, chart builder).
-// Builders receive a table {columns, rows, meta} from api.py and return Plotly traces + layout.
-// They only draw: every number comes from n1.
-// M1: F1 only (all figures in M2).
+// Figure library: id, group, question, one-line answer hint, settings with the defaults of
+// main.py, chart builder. The sweeps themselves are run by api.py (one function per figure).
+//
+// Settings: a range is {start, stop, num, log}, a list is [values], a number is a value,
+// poses are [[q1, q2], ...] in degrees. F2a and F2b use the data (and settings) of F1.
 
-// Viridis, 9 stops (matplotlib), used for ordered values such as the payload
-const VIRIDIS = ["#440154", "#472d7b", "#3b528b", "#2c728e", "#21918c",
-                 "#28ae80", "#5ec962", "#addc30", "#fde725"];
+import { buildF1, buildF2a, buildF2b, buildF3a, buildF3b, buildF4, buildF5, buildG1,
+         buildF6a, buildF6b } from "./charts.js";
 
-// Colour of viridis at t in [0, 1] (linear interpolation between the stops)
-export function viridis(t) {
-  const x = Math.min(Math.max(t, 0), 1) * (VIRIDIS.length - 1);
-  const i = Math.min(Math.floor(x), VIRIDIS.length - 2);
-  const a = hexToRgb(VIRIDIS[i]), b = hexToRgb(VIRIDIS[i + 1]);
-  const mix = a.map((v, k) => Math.round(v + (b[k] - v) * (x - i)));
-  return `rgb(${mix.join(",")})`;
-}
+export { viridis } from "./plot-style.js";
 
-function hexToRgb(hex) {
-  return [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
-}
+export const GROUPS = ["Configuration", "Mass & stiffness", "Gravity"];
 
-// Table -> list of row objects {column: value}
-export function rowsOf(table) {
-  return table.rows.map((r) => Object.fromEntries(table.columns.map((c, i) => [c, r[i]])));
-}
-
-// Shared Plotly layout (section 7.2 of the spec)
-export function baseLayout() {
-  return {
-    font: { family: "Inter, system-ui, sans-serif", size: 12, color: "#1C1C1A" },
-    paper_bgcolor: "#FFFFFF",
-    plot_bgcolor: "#FFFFFF",
-    margin: { l: 60, r: 170, t: 16, b: 48 },
-    // hover label: dark text on white (Plotly would otherwise use the trace colour)
-    hoverlabel: { bgcolor: "#FFFFFF", bordercolor: "#C9C9C4",
-                  font: { family: "Inter, system-ui, sans-serif", size: 12, color: "#1C1C1A" } },
-    legend: { x: 1.02, y: 1, xanchor: "left", tracegroupgap: 0 },
-  };
-}
-
-function axis(title, extra = {}) {
-  return { title: { text: title }, gridcolor: "#EEEEEA", zeroline: false,
-           linecolor: "#8C8C86", ticks: "outside", tickcolor: "#8C8C86", ...extra };
-}
+// Settings description: key -> {label, unit, type}
+const Q2_RANGE = { label: "elbow angle q2", unit: "deg", type: "range" };
+const PAYLOADS = { label: "payloads m_P", unit: "kg", type: "list" };
 
 export const FIGURES = {
   F1: {
-    id: "F1",
+    id: "F1", group: "Configuration", path: "B", plot: "lines",
     question: "How do f1 and f2 change with the elbow angle and the payload?",
-    path: "B",
+    hint: "f1 is lowest with the arm stretched; folding the elbow raises it.",
+    settings: { q2: Q2_RANGE, m_P: PAYLOADS },
     defaults: { q2: { start: -150, stop: 150, num: 61 }, m_P: [0, 4, 8, 12, 16] },
-
-    // Same encoding as plots.lines(df, "q2_deg", ["f1", "f2"], by="m_P"):
-    // colour = payload (viridis from 0.85 down to 0), solid f1, dashed f2.
-    build(table) {
-      const rows = rowsOf(table);
-      const payloads = [...new Set(rows.map((r) => r.m_P))].sort((a, b) => a - b);
-      const traces = [];
-      payloads.forEach((mP, g) => {
-        const color = viridis(0.85 - 0.85 * (payloads.length > 1 ? g / (payloads.length - 1) : 0));
-        const sub = rows.filter((r) => r.m_P === mP).sort((a, b) => a.q2_deg - b.q2_deg);
-        for (const [mode, dash] of [["f1", "solid"], ["f2", "dash"]]) {
-          traces.push({
-            type: "scatter", mode: "lines",
-            x: sub.map((r) => r.q2_deg), y: sub.map((r) => r[mode]),
-            line: { color, dash, width: 2 },
-            // legend as in plots.lines: one entry per payload (colour), line styles below
-            name: `m_P = ${mP} kg`,
-            legendgroup: `m${mP}`,
-            showlegend: mode === "f1",
-            customdata: sub.map((r) => [r.q1_deg, r.k1, r.k2, r.f1, r.f2, r.e11]),
-            hovertemplate:
-              `<b>${mode}</b> = %{y:.3f} Hz<br>` +
-              "q1 = %{customdata[0]:.0f}°, q2 = %{x:.0f}°<br>" +
-              `payload = ${mP} kg<br>` +
-              "k1 = %{customdata[1]:.3s}, k2 = %{customdata[2]:.3s} N m/rad<br>" +
-              "f1 = %{customdata[3]:.3f} Hz, f2 = %{customdata[4]:.3f} Hz<br>" +
-              "shoulder share e11 = %{customdata[5]:.2f}<extra></extra>",
-          });
-        }
-      });
-      for (const [mode, dash] of [["f1", "solid"], ["f2", "dash"]]) {     // line-style legend
-        traces.push({ type: "scatter", mode: "lines", x: [null], y: [null], name: mode,
-                      line: { color: "#5A5A55", dash, width: 2 }, hoverinfo: "skip" });
-      }
-      const layout = {
-        ...baseLayout(),
-        xaxis: axis("elbow angle q2 [deg]", { dtick: 30 }),
-        yaxis: axis("natural frequency [Hz]"),
-      };
-      return { traces, layout };
-    },
+    note: "q1 = 0°",
+    build: buildF1,
+  },
+  F2a: {
+    id: "F2a", group: "Configuration", path: "B", plot: "inertia_collapse", dataOf: "F1",
+    question: "Why do pose and payload change f1?",
+    hint: "Through the inertia seen by the shoulder: the points follow √(k1/M11)/2π.",
+    build: buildF2a,
+  },
+  F2b: {
+    id: "F2b", group: "Configuration", path: "B", plot: "first_mode_bounds", dataOf: "F1",
+    question: "Where does f1 sit between its classical bounds?",
+    hint: "Between Dunkerley (lower) and Rayleigh (upper); widest band at equal one-joint frequencies.",
+    build: buildF2b,
+  },
+  F5: {
+    id: "F5", group: "Configuration", path: "B", plot: "workspace",
+    question: "Where is the arm most compliant, and which way does it vibrate?",
+    hint: "f1 depends on the distance TCP–base; the TCP vibrates along its most compliant direction.",
+    settings: { q1: { label: "shoulder angle q1", unit: "deg", type: "range" },
+                q2: Q2_RANGE, arms: { label: "arms drawn (q1, q2)", unit: "deg", type: "poses" } },
+    defaults: { q1: { start: -90, stop: 90, num: 37 }, q2: { start: 0, stop: 150, num: 31 },
+                arms: [[-60, 90], [0, 30], [40, 100], [70, 145]] },
+    note: "one elbow branch (q2 ≥ 0)",
+    build: buildF5,
+  },
+  F3a: {
+    id: "F3a", group: "Mass & stiffness", path: "B", plot: "energy_budget",
+    question: "Where is mode 1 deformed, and what moves?",
+    hint: "Right: joints that deform (stiffen them); left: bodies that move (lighten them).",
+    settings: { q2: { label: "elbow angles q2", unit: "deg", type: "list" } },
+    defaults: { q2: [0, 90, 150] },
+    note: "q1 = 0°",
+    build: buildF3a,
+  },
+  F3b: {
+    id: "F3b", group: "Mass & stiffness", path: "B", plot: "colormap",
+    question: "Which joint governs mode 1?",
+    hint: "Purple: the shoulder; orange: the elbow; black line: equal shares (e11 = 0.5).",
+    settings: { q2: Q2_RANGE, m_P: { label: "payload m_P", unit: "kg", type: "range" } },
+    defaults: { q2: { start: -150, stop: 150, num: 61 }, m_P: { start: 0, stop: 16, num: 17 } },
+    note: "q1 = 0°",
+    build: buildF3b,
+  },
+  F4: {
+    id: "F4", group: "Mass & stiffness", path: "B", plot: "iso_frequency",
+    question: "How much joint stiffness does a lighter link structure pay for?",
+    hint: "Bold line: same f1 as the nominal arm; the box reads the stiffness kept for lighter links.",
+    settings: { mass_factor: { label: "link mass factor", unit: "", type: "range" },
+                stiffness_factor: { label: "joint stiffness factor", unit: "", type: "range" },
+                m_P: PAYLOADS, mark_x: { label: "read at mass factor", unit: "", type: "number" } },
+    defaults: { mass_factor: { start: 0.5, stop: 1.2, num: 15 },
+                stiffness_factor: { start: 0.8, stop: 1.2, num: 41 }, m_P: [0, 16], mark_x: 0.8 },
+    note: "pose q = (0°, 90°); the grid must contain the nominal arm (1, 1)",
+    build: buildF4,
+  },
+  F6a: {
+    id: "F6a", group: "Mass & stiffness", path: "B", plot: "stiffness_curves",
+    question: "How do k1 and k2 shape f1 and f2?",
+    hint: "f1 follows the softer joint; stiffening the other one stops paying.",
+    settings: { ratio: { label: "stiffness ratio k2 / k1", unit: "", type: "range" }, m_P: PAYLOADS },
+    defaults: { ratio: { start: 0.05, stop: 100, num: 61, log: true }, m_P: [0, 8, 16] },
+    note: "k1 of the arm, pose q = (0°, 90°)",
+    build: buildF6a,
+  },
+  F6b: {
+    id: "F6b", group: "Mass & stiffness", path: "B", plot: "stiffness_map",
+    question: "Which joint limits f1 over the (k1, k2) plane?",
+    hint: "Iso-f1 lines are L-shaped: vertical where the shoulder limits, horizontal where the elbow does.",
+    settings: { k: { label: "k1 and k2", unit: "N m/rad", type: "range" },
+                box: { label: "cobot stiffness range", unit: "N m/rad", type: "list" } },
+    defaults: { k: { start: 1e3, stop: 1e6, num: 31, log: true }, box: [6e3, 1e5] },
+    note: "pose q = (0°, 90°)",
+    build: buildF6b,
+  },
+  G1: {
+    id: "G1", group: "Gravity", path: "B", plot: "colormap",
+    question: "When does gravity change the frequencies?",
+    hint: "Blue: gravity raises f1 (arm down); red: it lowers f1 (arm up); crosses: buckling.",
+    settings: { q1: { label: "shoulder angle q1", unit: "deg", type: "range" },
+                q2: { label: "elbow angle q2", unit: "deg", type: "number" },
+                stiffness_factor: { label: "stiffness factor (k1 and k2)", unit: "", type: "range" } },
+    defaults: { q1: { start: -90, stop: 90, num: 37 }, q2: 0,
+                stiffness_factor: { start: 0.01, stop: 10, num: 31, log: true } },
+    note: "two sweeps, with and without gravity",
+    build: buildG1,
   },
 };
+
+// Figure whose settings (and data) a figure uses: F2a and F2b -> F1
+export function settingsOwner(id) {
+  return FIGURES[id].dataOf || id;
+}

@@ -176,19 +176,117 @@ def test_T9d_cache():
 
 
 # ---------------------------------------------------------------------------
-# run_figure
+# run_figure: same sweeps as main.py, same columns as its CSV files
 # ---------------------------------------------------------------------------
+
+Q2 = {"start": -150, "stop": 150, "num": 61}
+SETTINGS = {
+    "F1": {"q2": Q2, "m_P": [0, 4, 8, 12, 16]},
+    "F3a": {"q2": [0, 90, 150]},
+    "F4": {"mass_factor": {"start": 0.5, "stop": 1.2, "num": 15},
+           "stiffness_factor": {"start": 0.8, "stop": 1.2, "num": 41}, "m_P": [0, 16], "mark_x": 0.8},
+    "F5": {"q1": {"start": -90, "stop": 90, "num": 7}, "q2": {"start": 0, "stop": 150, "num": 6},
+           "arms": [[-60, 90], [0, 30]]},
+    "G1": {"q1": {"start": -90, "stop": 90, "num": 7}, "q2": 0,
+           "stiffness_factor": {"start": 0.01, "stop": 10, "num": 7, "log": True}},
+    "F6a": {"ratio": {"start": 0.05, "stop": 100, "num": 9, "log": True}, "m_P": [0, 16]},
+    "F6b": {"k": {"start": 1e3, "stop": 1e6, "num": 7, "log": True}, "box": [6e3, 1e5]},
+}
+
+
+def column(table, name):
+    i = table["columns"].index(name)
+    return np.array([np.nan if r[i] is None else r[i] for r in table["rows"]], dtype=float)
+
 
 def test_T10_run_figure_F1_same_table_as_sweep():
     """ F1: same columns and values as the sweep of main.py """
-    out = call("run_figure", figure_id="F1", params="A", settings=F1_SETTINGS)
+    out = call("run_figure", figure_id="F1", params="A", settings=SETTINGS["F1"])
     df = sweep(set_A(), q2=np.linspace(-150, 150, 61), m_P=[0, 4, 8, 12, 16])
-    assert out["columns"] == list(df.columns)
-    assert len(out["rows"]) == len(df)
-    i = out["columns"].index("f1")
-    assert [r[i] for r in out["rows"]] == pytest.approx(df["f1"].to_list())
+    table = out["tables"]["main"]
+    assert table["columns"] == list(df.columns)
+    assert len(table["rows"]) == len(df)
+    assert column(table, "f1") == pytest.approx(df["f1"].to_numpy())
 
 
 def test_T11_unknown_figure():
     with pytest.raises(ValueError):
         api.run_figure("F99", "A", {})
+
+
+def test_T12_F2a_law_is_one_joint_frequency():
+    """ F2a: dashed line = one_joint_frequency(k1, J) over the inertia range of the data """
+    from n1.modal import one_joint_frequency
+    out = call("run_figure", figure_id="F2a", params="A", settings=SETTINGS["F1"])
+    law = out["extras"]["laws"][0]
+    assert law["k"] == set_A().k1
+    assert law["f"] == pytest.approx(one_joint_frequency(law["k"], np.array(law["J"])))
+    M11 = column(out["tables"]["main"], "M11")
+    assert law["J"][0] < M11.min() and law["J"][-1] > M11.max()
+
+
+def test_T13_F2b_axes_and_bounds():
+    """ F2b: x = f_el / f_sh, y = f1 / min(f_sh, f_el), lower line = dunkerley_bound """
+    from n1.modal import dunkerley_bound
+    out = call("run_figure", figure_id="F2b", params="A", settings=SETTINGS["F1"])
+    t, ex = out["tables"]["main"], out["extras"]
+    f_sh, f_el, f1 = column(t, "f_sh"), column(t, "f_el"), column(t, "f1")
+    assert ex["x"] == pytest.approx(f_el / f_sh)
+    assert ex["y"] == pytest.approx(f1 / np.minimum(f_sh, f_el))
+    assert ex["lower"] == pytest.approx(dunkerley_bound(np.array(ex["x_line"])))
+
+
+def test_T14_F4_relative_frequency_and_reading():
+    """ F4: f1 / f1 nominal per payload; reading at mass factor 0.8: x0.80 without payload,
+    x0.96 with 16 kg (the values of the figure in the thesis notes) """
+    from n1.sweeps import relative_to
+    out = call("run_figure", figure_id="F4", params="A", settings=SETTINGS["F4"])
+    df = sweep(set_A(), mass_factor=np.linspace(0.5, 1.2, 15),
+               stiffness_factor=np.linspace(0.8, 1.2, 41), m_P=[0, 16])
+    rel = relative_to(df, "f1", {"mass_factor": 1.0, "stiffness_factor": 1.0}, by="m_P")
+    assert out["extras"]["relative"] == pytest.approx(rel.to_numpy())
+    readings = [panel["reading"] for panel in out["extras"]["panels"]]
+    assert readings == pytest.approx([0.80, 0.96], abs=0.005)
+
+
+def test_T15_F5_grid_and_arms():
+    """ F5: map grid in (q1, q2) carried to the TCP plane; one drawn arm per pose """
+    out = call("run_figure", figure_id="F5", params="A", settings=SETTINGS["F5"])
+    grid = out["extras"]["grid"]
+    assert len(grid["a"]) == 7 and len(grid["b"]) == 6
+    assert np.array(grid["x"]).shape == (6, 7)
+    p = set_A()
+    q = np.radians([grid["a"][2], grid["b"][3]])
+    assert [grid["x"][3][2], grid["y"][3][2]] == pytest.approx(joint_positions(q, p)[2])
+    assert len(out["tables"]["arms"]["rows"]) == 2 and len(out["extras"]["shapes"]) == 2
+
+
+def test_T16_G1_ratio_as_main():
+    """ G1: f1 with gravity / f1 without gravity, row by row, as in main.py """
+    out = call("run_figure", figure_id="G1", params="A", settings=SETTINGS["G1"])
+    grid = dict(q1=np.linspace(-90, 90, 7), q2=0.0, stiffness_factor=np.geomspace(0.01, 10, 7))
+    df_g, df_0 = sweep(set_A(), **grid), sweep(set_A(g=0.0), **grid)
+    ratio = column(out["tables"]["main"], "f1_gravity_ratio")
+    assert ratio == pytest.approx((df_g["f1"] / df_0["f1"]).to_numpy(), nan_ok=True)
+
+
+def test_T17_F6a_F6b():
+    """ F6a: k2 = k1 x ratio; F6b: square (k1, k2) grid, levels inside the data range """
+    out = call("run_figure", figure_id="F6a", params="A", settings=SETTINGS["F6a"])
+    assert np.unique(np.round(out["extras"]["ratio"], 9)) == pytest.approx(np.geomspace(0.05, 100, 9))
+    out = call("run_figure", figure_id="F6b", params="A", settings=SETTINGS["F6b"])
+    f1 = column(out["tables"]["main"], "f1")
+    assert all(f1.min() < v < f1.max() for v in out["extras"]["levels"])
+    assert out["extras"]["nominal"] == [set_A().k1, set_A().k2]
+
+
+def test_T18_estimate_cost_and_cache():
+    """ Points of the sweeps; a sweep already computed costs nothing """
+    api._SWEEPS.clear()
+    first = call("estimate_cost", figure_id="F3a", params="A", settings=SETTINGS["F3a"])
+    assert first["points"] == 3 and first["points_to_compute"] == 3
+    call("run_figure", figure_id="F3a", params="A", settings=SETTINGS["F3a"])
+    again = call("estimate_cost", figure_id="F3a", params="A", settings=SETTINGS["F3a"])
+    assert again["points_to_compute"] == 0 and again["seconds"] == 0
+    g1 = call("estimate_cost", figure_id="G1", params="A", settings=SETTINGS["G1"])
+    assert g1["points"] == 2 * 7 * 7                          # with and without gravity

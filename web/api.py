@@ -16,6 +16,7 @@ are JSON-ready dicts and are never modified after they are built.
 import json
 import math
 import re
+from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
@@ -246,35 +247,272 @@ def pose_from_tcp(params, x, y, elbow_up):
 # Figures
 # =============================================================================
 
-_sweep = None                          # n1.sweeps.sweep, set by load_figures()
+# Each figure runs the same sweeps as main.py (one function per figure below). The settings
+# come from figures.js: a range is {"start", "stop", "num", "log"}, a list is [values], a
+# number is a value. The tables are the sweep DataFrames unchanged (same columns as the CSV of
+# main.py); "extras" holds what the chart needs besides the table: map grids, and the lines
+# that n1.plots draws (computed with the same n1 functions).
+
+_n1 = {}                               # n1.sweeps functions, set by load_figures()
+_SWEEPS = OrderedDict()                # sweep cache: (arm, name, arguments) -> DataFrame
+_SWEEP_CACHE_SIZE = 24
+_seconds_per_point = 0.002             # time per point of a sweep, measured by load_figures()
+_seconds_per_sweep = 0.02              # fixed cost of one sweep (DataFrame), idem
 
 
 def load_figures():
-    """Second loading stage: imports n1.sweeps (and pandas)."""
-    global _sweep
-    from n1.sweeps import sweep
-    _sweep = sweep
-    return {"ok": True}
+    """Second loading stage: imports n1.sweeps (and pandas), measures the time of one point."""
+    import time
+    from n1.sweeps import sweep, relative_to
+    _n1.update(sweep=sweep, relative_to=relative_to)
+    global _seconds_per_point, _seconds_per_sweep
+    sweep(preset("A"), q2=np.linspace(-150, 150, 10))          # warm-up, not timed
+    timings = []
+    for n in (20, 60):                     # two sizes: fixed cost and cost per point apart
+        start = time.perf_counter()
+        sweep(preset("A"), q2=np.linspace(-150, 150, n))
+        timings.append(time.perf_counter() - start)
+    _seconds_per_point = max((timings[1] - timings[0]) / 40, 1e-5)
+    _seconds_per_sweep = max(timings[0] - 20 * _seconds_per_point, 0.0)
+    return {"ok": True, "seconds_per_point": _seconds_per_point, "seconds_per_sweep": _seconds_per_sweep}
+
+
+def _values(setting):
+    """Setting -> numbers: range {"start", "stop", "num", "log"} -> array, list -> array,
+    number -> float."""
+    if isinstance(setting, dict):
+        space = np.geomspace if setting.get("log") else np.linspace
+        return space(float(setting["start"]), float(setting["stop"]), int(setting["num"]))
+    if isinstance(setting, (list, tuple)):
+        return np.asarray(setting, dtype=float)
+    return float(setting)
+
+
+def _key(p, kwargs):
+    return (p, p.name, json.dumps({k: np.atleast_1d(v).tolist() for k, v in kwargs.items()},
+                                  sort_keys=True))
+
+
+def _sweep(p, **kwargs):
+    """n1.sweeps.sweep with a cache. The DataFrame returned is shared: copy before changing it."""
+    key = _key(p, kwargs)
+    if key in _SWEEPS:
+        _SWEEPS.move_to_end(key)
+        return _SWEEPS[key]
+    df = _n1["sweep"](p, **kwargs)
+    _SWEEPS[key] = df
+    if len(_SWEEPS) > _SWEEP_CACHE_SIZE:
+        _SWEEPS.popitem(last=False)
+    return df
+
+
+def _timed_sweep(p, kwargs):
+    """_sweep, and the time per point of a sweep that is really computed updates the estimate
+    of estimate_cost (the first measure, at start-up, is pessimistic: code not warmed up)."""
+    global _seconds_per_point
+    if _key(p, kwargs) in _SWEEPS:
+        return _sweep(p, **kwargs)
+    import time
+    start = time.perf_counter()
+    df = _sweep(p, **kwargs)
+    if len(df) >= 200:                     # large sweeps only: the fixed cost is small there
+        measured = max(time.perf_counter() - start - _seconds_per_sweep, 0.0) / len(df)
+        _seconds_per_point = 0.5 * _seconds_per_point + 0.5 * measured
+    return df
+
+
+def _plan(figure_id, p, s):
+    """Sweeps of a figure, as in main.py: list of (arm, sweep arguments)."""
+    if figure_id in ("F1", "F2a", "F2b"):           # F2a and F2b use the data of F1
+        return [(p, dict(q2=_values(s["q2"]), m_P=_values(s["m_P"])))]
+    if figure_id == "F3a":
+        return [(p, dict(q2=_values(s["q2"])))]
+    if figure_id == "F3b":
+        return [(p, dict(q2=_values(s["q2"]), m_P=_values(s["m_P"])))]
+    if figure_id == "F4":
+        return [(p, dict(mass_factor=_values(s["mass_factor"]),
+                         stiffness_factor=_values(s["stiffness_factor"]), m_P=_values(s["m_P"])))]
+    if figure_id == "F5":
+        grid = (p, dict(q1=_values(s["q1"]), q2=_values(s["q2"])))
+        return [grid] + [(p, dict(q1=float(a), q2=float(b))) for a, b in s["arms"]]
+    if figure_id == "G1":
+        grid = dict(q1=_values(s["q1"]), q2=_values(s["q2"]),
+                    stiffness_factor=_values(s["stiffness_factor"]))
+        return [(p, grid), (p.with_(g=0.0), grid)]   # with and without gravity
+    if figure_id == "F6a":
+        return [(p, dict(k2=p.k1 * _values(s["ratio"]), m_P=_values(s["m_P"])))]
+    if figure_id == "F6b":
+        k = _values(s["k"])
+        return [(p, dict(k1=k, k2=k))]
+    raise ValueError(f"unknown figure {figure_id!r}")
+
+
+def _points(kwargs):
+    sizes = [np.atleast_1d(v).size for v in kwargs.values()]
+    return int(np.prod(sizes)) if sizes else 1
+
+
+def estimate_cost(figure_id, params, settings):
+    """Number of points still to compute (cached sweeps cost nothing) and estimated time [s]."""
+    p = _arm(params)
+    plan = _plan(figure_id, p, settings)
+    total = sum(_points(kw) for _, kw in plan)
+    missing = [kw for arm, kw in plan if _key(arm, kw) not in _SWEEPS]
+    todo = sum(_points(kw) for kw in missing)
+    seconds = todo * _seconds_per_point + len(missing) * _seconds_per_sweep
+    return {"points": total, "points_to_compute": todo, "seconds": seconds}
+
+
+def _grid(df, x, y, z):
+    """Regular grid of column z over (x, y) for a map: {"x": [...], "y": [...], "z": [[...]]},
+    z[i][j] at (x[j], y[i]); NaN -> None."""
+    table = df.pivot(index=y, columns=x, values=z)
+    return _plain({"x": table.columns.to_numpy(dtype=float), "y": table.index.to_numpy(dtype=float),
+                   "z": table.to_numpy(dtype=float)})
+
+
+def _value_text(column, value):
+    """Panel title, as plots._value_text without LaTeX: 'payload m_P = 16 kg'."""
+    names = {"m_P": ("payload m_P", "kg"), "q2_deg": ("elbow angle q2", "deg")}
+    name, unit = names.get(column, (column, ""))
+    return f"{name} = {value:g} {unit}".strip()
+
+
+def _figure_F1(p, s, sweeps):
+    return {"main": sweeps[0]}, {}
+
+
+def _figure_F2a(p, s, sweeps):
+    """One-joint law of plots.inertia_collapse (mode 1, shoulder): f = one_joint_frequency(k1, J)
+    on the inertia range of the data, one line per value of k1."""
+    from n1.modal import one_joint_frequency
+    df = sweeps[0]
+    J = df["M11"].to_numpy()
+    J_line = np.geomspace(J.min() / 1.1, J.max() * 1.1, 200)
+    laws = [{"k": k, "J": J_line, "f": one_joint_frequency(k, J_line)} for k in np.unique(df["k1"])]
+    return {"main": df}, {"laws": laws}
+
+
+def _figure_F2b(p, s, sweeps):
+    """Axes and bounds of plots.first_mode_bounds: x = f_el / f_sh, y = f1 / min(f_sh, f_el),
+    lower bound modal.dunkerley_bound(x), upper bound 1."""
+    from n1.modal import dunkerley_bound
+    df = sweeps[0]
+    x = (df["f_el"] / df["f_sh"]).to_numpy()
+    y = (df["f1"] / np.minimum(df["f_sh"], df["f_el"])).to_numpy()
+    x_line = np.geomspace(min(x.min(), 0.5) / 1.2, max(x.max(), 2.0) * 1.2, 300)
+    return {"main": df}, {"x": x, "y": y, "x_line": x_line, "lower": dunkerley_bound(x_line)}
+
+
+def _figure_F3a(p, s, sweeps):
+    return {"main": sweeps[0]}, {}
+
+
+def _figure_F3b(p, s, sweeps):
+    df = sweeps[0]
+    return {"main": df}, {"grid": _grid(df, "q2_deg", "m_P", "e11")}
+
+
+def _figure_F4(p, s, sweeps):
+    """f1 / f1 nominal per payload (sweeps.relative_to) and the reading of plots.iso_frequency:
+    on the line mass_factor = mark_x, the stiffness factor that keeps f1 (np.interp)."""
+    df = sweeps[0]
+    relative = _n1["relative_to"](df, "f1", {"mass_factor": 1.0, "stiffness_factor": 1.0}, by="m_P")
+    mark_x = float(s["mark_x"])
+    panels = []
+    for value, sub in df.groupby("m_P"):
+        ratio = df.loc[sub.index].assign(relative=relative.loc[sub.index],
+                                         change=relative.loc[sub.index] - 1.0)
+        line = ratio[np.isclose(ratio["mass_factor"], mark_x)].sort_values("stiffness_factor")
+        reading = None
+        if len(line):
+            reading = float(np.interp(1.0, line["relative"], line["stiffness_factor"]))
+        panels.append({"title": _value_text("m_P", value), "m_P": value,
+                       "grid": _grid(ratio, "mass_factor", "stiffness_factor", "relative"),
+                       # f1 change (-0.05 = -5 %): labelled lines of plots.iso_frequency
+                       "change": _grid(ratio, "mass_factor", "stiffness_factor", "change"),
+                       "mark_x": mark_x, "reading": reading})
+    return {"main": df}, {"relative": relative.to_numpy(), "panels": panels}
+
+
+def _figure_F5(p, s, sweeps):
+    """Map of f1 over the TCP positions (grid in (q1, q2), drawn on the TCP plane) and the arms
+    of plots.workspace: compliance ellipse (largest = 12 % of the reach) and mode-1 arrow."""
+    import pandas as pd
+    df = sweeps[0]
+    arms = pd.concat(sweeps[1:], ignore_index=True)
+    grid = {"a": np.unique(df["q1_deg"]), "b": np.unique(df["q2_deg"])}
+    for column, name in (("x_tcp", "x"), ("y_tcp", "y"), ("f1", "z")):
+        grid[name] = df.pivot(index="q2_deg", columns="q1_deg", values=column).to_numpy()
+    reach = np.hypot(df["x_tcp"], df["y_tcp"]).max()
+    scale = 0.12 * reach / arms["C_max"].max()
+    t = np.linspace(0, 2 * np.pi, 73)
+    shapes = []
+    for _, row in arms.iterrows():
+        angle = np.radians(row.C_angle_deg)
+        a, b = scale * row.C_max, scale * row.C_min
+        ex = row.x_tcp + a * np.cos(t) * np.cos(angle) - b * np.sin(t) * np.sin(angle)
+        ey = row.y_tcp + a * np.cos(t) * np.sin(angle) + b * np.sin(t) * np.cos(angle)
+        u = np.array([row.Ux1, row.Uy1]) / np.hypot(row.Ux1, row.Uy1)
+        half = 0.07 * reach * u
+        shapes.append({"arm": [[0.0, 0.0], [row.x_elbow, row.y_elbow], [row.x_tcp, row.y_tcp]],
+                       "ellipse": np.stack([ex, ey], axis=1),
+                       "arrow": [[row.x_tcp - half[0], row.y_tcp - half[1]],
+                                 [row.x_tcp + half[0], row.y_tcp + half[1]]]})
+    return {"main": df, "arms": arms}, {"grid": grid, "shapes": shapes}
+
+
+def _figure_G1(p, s, sweeps):
+    """As main.py: f1 with gravity / f1 without gravity, row by row (same grid, same order)."""
+    df_g, df_0 = sweeps
+    df = df_g.copy()
+    df["f1_gravity_ratio"] = df_g["f1"] / df_0["f1"]
+    return {"main": df}, {"grid": _grid(df, "q1_deg", "k1", "f1_gravity_ratio")}
+
+
+def _figure_F6a(p, s, sweeps):
+    df = sweeps[0]
+    return {"main": df}, {"ratio": (df["k2"] / df["k1"]).to_numpy()}
+
+
+def _figure_F6b(p, s, sweeps):
+    """Map of f1 over (k1, k2) as plots.stiffness_map: iso-f levels at round values, e11 = 0.5
+    boundary, nominal arm, cobot stiffness box."""
+    df = sweeps[0]
+    f = df["f1"]
+    nice = [1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200]
+    levels = [v for v in nice if f.min() < v < f.max()]
+    # colour on log10(f1) (logarithmic colour scale of plots.stiffness_map), lines on f1
+    logf = df.assign(log_f1=np.log10(df["f1"]))
+    return {"main": df}, {"grid": _grid(df, "k1", "k2", "f1"), "grid_log": _grid(logf, "k1", "k2", "log_f1"),
+                          "e11": _grid(df, "k1", "k2", "e11"),
+                          "levels": levels, "nominal": [p.k1, p.k2], "box": s["box"]}
+
+
+_FIGURES = {"F1": _figure_F1, "F2a": _figure_F2a, "F2b": _figure_F2b, "F3a": _figure_F3a,
+            "F3b": _figure_F3b, "F4": _figure_F4, "F5": _figure_F5, "G1": _figure_G1,
+            "F6a": _figure_F6a, "F6b": _figure_F6b}
 
 
 def run_figure(figure_id, params, settings):
-    """Runs the sweep of one figure. M1: F1 only (all figures in M2).
-    settings = {"q2": {"start", "stop", "num"}, "m_P": [...]}"""
+    """Runs the sweeps of one figure -> {"tables": {name: table}, "extras": {...}, "meta": {...}}."""
     p = _arm(params)
     # ArmParams ignores its name when compared: the name is part of the key for the metadata
     return _run_figure(figure_id, p, p.name, json.dumps(settings, sort_keys=True))
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=16)
 def _run_figure(figure_id, p, name, settings_json):
-    if _sweep is None:
+    if not _n1:
         load_figures()
-    if figure_id != "F1":
-        raise ValueError(f"figure {figure_id!r} is not available yet")
+    if figure_id not in _FIGURES:
+        raise ValueError(f"unknown figure {figure_id!r}")
     settings = json.loads(settings_json)
-    q2 = settings["q2"]
-    df = _sweep(p, q2=np.linspace(q2["start"], q2["stop"], int(q2["num"])), m_P=settings["m_P"])
-    return _table(df, {"figure": figure_id, "arm": p.to_dict(), "settings": settings})
+    sweeps = [_timed_sweep(arm, kwargs) for arm, kwargs in _plan(figure_id, p, settings)]
+    tables, extras = _FIGURES[figure_id](p, settings, sweeps)
+    meta = {"figure": figure_id, "arm": p.to_dict(), "settings": settings}
+    return {"tables": {k: _table(df, meta) for k, df in tables.items()},
+            "extras": _plain(extras), "meta": _plain(meta)}
 
 
 # =============================================================================
@@ -290,6 +528,7 @@ FUNCTIONS = {
     "pose_from_tcp": pose_from_tcp,
     "load_figures": load_figures,
     "run_figure": run_figure,
+    "estimate_cost": estimate_cost,
 }
 
 

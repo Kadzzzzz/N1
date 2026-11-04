@@ -38,7 +38,10 @@
     <ol>
       <li>Pick a preset or change a field on the left. Hover a label for its meaning.</li>
       <li>Move q1 and q2 under the drawing: the arm and the numbers update at once.</li>
-      <li>The figure below re-runs by itself when the arm changes.</li>
+      <li>Pick a figure with the button above the chart. Cheap figures re-run by themselves
+        when the arm changes; heavier ones show "Out of date — Run".</li>
+      <li>Hover a point of the figure: its arm appears as a dashed outline. Click it to pin it:
+        the arm view shows that arm and its mode.</li>
       <li>Save the arm to a JSON file to share it or to load it again later.</li>
     </ol>
     <p class="muted">All numbers are computed by the n1 Python model, in your browser.</p>
@@ -67,6 +70,11 @@
     <main class="centre">
       <section class="panel arm-panel">
         <div class="panel-head"><h2>Arm view</h2>
+          <span id="pin-badge" class="pin-badge" hidden>
+            <span id="pin-text"></span>
+            <button id="pin-use" class="btn small-btn">Use this arm</button>
+            <button id="pin-release" class="btn ghost small-btn" aria-label="Release the pinned point">✕</button>
+          </span>
           <span id="arm-message" class="arm-message" hidden></span></div>
         <div class="arm-body">
           <div class="arm-drawing"><svg id="arm-svg" role="img" aria-label="Drawing of the arm"></svg></div>
@@ -106,36 +114,37 @@
       </section>
 
       <section class="panel figure-panel">
-        <div class="panel-head">
-          <h2 id="figure-title">F1 · How do f1 and f2 change with the elbow angle and the payload?</h2>
+        <div class="panel-head figure-head">
+          <span class="muted">Figure</span>
+          <button id="picker-button" class="btn picker-button" aria-haspopup="true" aria-expanded="false" disabled>
+            <span id="picker-group" class="muted"></span><strong id="picker-id"></strong>
+            <span id="figure-title"></span>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 9 L12 15 L18 9"/></svg>
+          </button>
         </div>
+        <div id="picker" class="popover picker" hidden role="menu"></div>
         <div class="chart-wrap">
-          <div id="chart" class="chart"><p class="empty">The figure appears here once Python is ready.</p></div>
+          <div id="chart" class="chart"></div>
+          <div id="chart-empty" class="chart-empty">The figure appears here once Python is ready.</div>
           <div id="chart-banner" class="chart-banner" hidden></div>
         </div>
         <div class="figure-foot">
-          <span id="figure-settings" class="muted">q2 −150…150° (61 points) · payload 0, 4, 8, 12, 16 kg</span>
-          <span class="spacer"></span>
-          <span id="figure-cost" class="muted"></span>
-          <button id="run" class="btn primary" disabled>Run</button>
+          <div id="figure-settings" class="settings"></div>
+          <div class="figure-actions">
+            <span id="figure-note" class="muted"></span>
+            <span class="spacer"></span>
+            <button id="settings-reset" class="btn ghost small-btn" data-tip="Back to the settings of main.py">Defaults</button>
+            <span id="figure-cost" class="muted"></span>
+            <button id="run" class="btn primary" disabled>Run</button>
+          </div>
         </div>
       </section>
     </main>
 
     <!-- Right: explanation drawer -->
     <aside class="drawer" id="drawer">
-      <div class="drawer-section">
-        <div class="section-title">About this figure</div>
-        <p><strong>What it shows.</strong> The two natural frequencies f1 (solid) and f2 (dashed)
-          of the arm against the elbow angle q2, one colour per payload (light = small).</p>
-        <p><strong>How it is computed.</strong> Path B: the model is linearised at the static
-          equilibrium of each pose and the eigenvalue problem K0 φ = ω² M0 φ is solved.</p>
-        <p class="muted">The full explanation of each figure arrives with the figure library (M2).</p>
-      </div>
-      <div class="drawer-section">
-        <div class="section-title">Point</div>
-        <p class="muted">Hover a curve to read a point. Pinning a point arrives in M2.</p>
-      </div>
+      <div id="explanation" class="drawer-section"></div>
+      <div id="point" class="drawer-section"></div>
     </aside>
   </div>
 

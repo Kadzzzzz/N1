@@ -1,4 +1,4 @@
-""" Unit tests for n1/sweep.py
+""" Unit tests for n1/sweeps.py
 Each column of evaluate() is checked against the function that computes it, then the
 combinatorics of sweep() and the physical scalings it must reproduce
 """

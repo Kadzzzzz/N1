@@ -1,9 +1,11 @@
-"""Figures of the N1 study.
+"""Figures of the N1 study: last module of the chain params -> model -> modal -> simulate ->
+sweeps -> plots, called by main.py and verification.py.
 
-Every function takes a pandas DataFrame (one row per computed point, columns named as in
-sweeps.evaluate) and column names, never a model object. The same functions will therefore
-plot the N2 / N3 results, as long as they use the same column names.
+Design principle: every function takes a pandas DataFrame (one row per computed point,
+columns named as in sweeps.evaluate) and column names, never a model object. The same
+functions will therefore plot the N2 / N3 results, as long as they use the same column names.
 Each function returns the matplotlib Figure; save() writes it (PNG + PDF) with its data (CSV).
+Angles are read from the *_deg columns (degrees); other units as in sweeps.evaluate.
 
     F1  lines            f1, f2 vs elbow angle, one curve per payload
     F2  inertia_collapse f vs inertia seen by a joint, against f = sqrt(k / J) / 2 pi
@@ -64,7 +66,8 @@ ARM_COLOR = "0.15"
 
 
 def use_style():
-    """Sober style for thesis figures: light grid, no top/right frame, 2 pt lines."""
+    """Sober style for thesis figures: light grid, no top/right frame, 2 pt lines.
+    Changes the global matplotlib rcParams; call once at the start of a script."""
     plt.rcParams.update({
         "figure.dpi": 110, "savefig.dpi": 200, "font.size": 10, "axes.titlesize": 10,
         "axes.grid": True, "grid.color": "0.88", "grid.linewidth": 0.6,
@@ -128,7 +131,21 @@ def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False):
     """y (one column or a list) vs x, one curve per value of `by`.
     Colour = value of `by` (ordered colormap, light = small), line style = column of y.
     logx: logarithmic x axis (e.g. for a stiffness).
-    Example: lines(df, "q2_deg", ["f1", "f2"], by="m_P")."""
+    Example: lines(df, "q2_deg", ["f1", "f2"], by="m_P").
+
+    Parameters
+    ----------
+    df : DataFrame;  x : str;  y : str or list of str (at most 4, one line style each)
+    by : str, optional
+        Column whose values give one curve each.
+    ax : matplotlib Axes, optional
+        Draw into it instead of a new figure.
+    ylabel, title : str, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
     ys = [y] if isinstance(y, str) else list(y)
     if ax is None:
         fig, ax = plt.subplots(figsize=(6.4, 4.2))
@@ -172,7 +189,9 @@ def inertia_collapse(df, mode=1, joint=1, ax=None, colorbar=True):
     strain energy of the mode stored in that joint (e_j,mode). Dashed line: one-joint law
     f = sqrt(k_j / M_jj) / 2 pi (other joint rigid). Points with e close to 1 sit on it;
     the distance to the line measures the coupling between the two joints (Thomsen et al.
-    2021, Fig. 21-25, for measured frequencies vs joint inertia)."""
+    2021, Fig. 21-25, for measured frequencies vs joint inertia).
+    Reads the columns f{mode}, M{joint}{joint}, e{joint}{mode}, k{joint} (one dashed line per
+    distinct k). mode, joint: 1 or 2. Returns the Figure."""
     f = df[f"f{mode}"].to_numpy()
     J = df[f"M{joint}{joint}"].to_numpy()
     e = df[f"e{joint}{mode}"].to_numpy()
@@ -212,7 +231,8 @@ def first_mode_bounds(df, ax=None):
       Dunkerley (trace of K^-1 M):  1 / f1^2 <= 1 / f_sh^2 + 1 / f_el^2
                                     -> y >= 1 / sqrt(1 + min(x, 1/x)^2)
     The band is narrowest when one joint is much softer than the other (one-joint law exact)
-    and widest when both one-joint frequencies are equal (x = 1): the joints are coupled."""
+    and widest when both one-joint frequencies are equal (x = 1): the joints are coupled.
+    Reads the columns f1, f_sh, f_el, e11 (colour). Returns the Figure."""
     f_sh, f_el = df["f_sh"], df["f_el"]                  # columns of sweeps.evaluate
     x = (f_el / f_sh).to_numpy()
     y = (df["f1"] / np.minimum(f_sh, f_el)).to_numpy()
@@ -254,7 +274,9 @@ def energy_budget(df, mode=1, label_column=None):
     Bars to the left: share of its kinetic energy in each body (where to remove mass).
     Each side sums to 1. With g = 0 these shares are the sensitivities of the frequency:
     d ln f / d ln k_i = +e_i / 2 and d ln f / d ln m_b = -t_b / 2.
-    Bodies with zero share in every row (absent masses) are not drawn."""
+    Bodies with zero share in every row (absent masses) are not drawn.
+    Reads e{i}{mode}, kin_{body}_{mode}, f{mode}; label_column: column shown in each panel
+    title (e.g. "q2_deg"). Returns the Figure."""
     strain = [(f"e{i}{mode}", f"{JOINT_NAMES[i]} joint") for i in (1, 2)]
     kinetic = [(f"kin_{b}_{mode}", name) for b, name in BODY_NAMES.items()
                if f"kin_{b}_{mode}" in df and df[f"kin_{b}_{mode}"].abs().max() > 1e-6]
@@ -293,7 +315,9 @@ def colormap(df, x, y, z, by=None, levels=21, contours=None, cmap="viridis",
     (e.g. [0.5] for the boundary between shoulder- and elbow-dominated zones).
     center: value at the middle of a diverging colormap (e.g. 1.0 for a ratio).
     logy: logarithmic y axis (e.g. for a stiffness). Points where z is NaN (e.g. buckling,
-    no modes) are left blank and marked with grey crosses."""
+    no modes) are left blank and marked with grey crosses.
+    x, y, z: column names; levels: number of colour levels; vmin, vmax: colour range
+    (default: data range); zlabel: colour bar label. Returns the Figure."""
     vmin = df[z].min() if vmin is None else vmin
     vmax = df[z].max() if vmax is None else vmax
     norm = None if center is None else TwoSlopeNorm(vcenter=center, vmin=vmin, vmax=vmax)
@@ -331,7 +355,9 @@ def iso_frequency(df, x="mass_factor", y="stiffness_factor", f="f1", by=None,
     """f relative to the nominal design (x, y) = ref, over the plane (link mass factor,
     joint stiffness factor). Black line: designs with the same f as the nominal one.
     mark_x (e.g. 0.8 for -20 % link mass): reads on that line the stiffness factor that
-    keeps f, i.e. how much stiffness the mass reduction 'pays for'."""
+    keeps f, i.e. how much stiffness the mass reduction 'pays for'.
+    df must contain the nominal row ref in each panel (by), otherwise ValueError
+    (sweeps.relative_to). Colour range fixed to f / f_nominal in [0.8, 1.2]. Returns the Figure."""
     # f / f nominal, one nominal row per panel (ValueError if the grid misses it)
     relative = relative_to(df, f, {x: ref[0], y: ref[1]}, by=by)
     fig, panels = _panels(df, by)
@@ -387,7 +413,8 @@ def stiffness_curves(df, by="m_P", ax=None):
     f1 stays below both (Rayleigh) and follows the smaller one: the softer joint limits f1,
     and stiffening the other one stops paying once f1 has reached its plateau.
     With g = 0, f / sqrt(k1) depends only on k2 / k1: this figure holds the whole joint
-    stiffness dependence, up to the common scale sqrt(k1) shown by F4."""
+    stiffness dependence, up to the common scale sqrt(k1) shown by F4.
+    Reads k1, k2, f1, f2, f_sh, f_el; the title shows the k1 of the first row. Returns the Figure."""
     if ax is None:
         fig, ax = plt.subplots(figsize=(6.8, 4.4))
     else:
@@ -435,7 +462,8 @@ def stiffness_map(df, f="f1", by=None, nominal=None, box=None, levels=None):
     stiffnesses reported for cobots, drawn on both axes.
     Computed on log10(k) so that the interpolation is even in the log plane; logarithmic
     colour scale, since f varies like sqrt(k). levels: values of the iso-f lines [Hz]
-    (default: round values 1, 1.5, 2, 3, 5, 7, 10... inside the data range)."""
+    (default: round values 1, 1.5, 2, 3, 5, 7, 10... inside the data range).
+    nominal, box in N m/rad. Returns the Figure."""
     fig, panels = _panels(df, by, width=5.0, height=4.4)
     vmin, vmax = df[f].min(), df[f].max()
     if levels is None:
@@ -489,7 +517,9 @@ def workspace(df, f="f1", arms=None, cmap="viridis"):
     TCP plane, which avoids triangles across unreachable areas.
     arms: rows (same columns) of the poses to draw: arm (base, elbow, TCP), static compliance
     ellipse at the TCP (axes = largest / smallest displacement under a unit force, all arms
-    on the same scale) and the direction of the TCP motion in mode 1 (double arrow)."""
+    on the same scale) and the direction of the TCP motion in mode 1 (double arrow).
+    Reads q1_deg, q2_deg, x_tcp, y_tcp, f; arms also x_elbow, y_elbow, C_max, C_min,
+    C_angle_deg, Ux1, Uy1. Returns the Figure."""
     fig, ax = plt.subplots(figsize=(6.8, 5.6))
     tri_joint = _triangulation(df["q1_deg"], df["q2_deg"])
     tri = Triangulation(df["x_tcp"], df["y_tcp"], tri_joint.triangles)
@@ -532,7 +562,9 @@ def workspace(df, f="f1", arms=None, cmap="viridis"):
 def parity(df, pairs, xlabel="reference [Hz]", ylabel="check [Hz]", names=None):
     """Two computations of the same quantities. pairs: list of (reference column, checked
     column), e.g. [("f1", "f1_fft"), ("f2", "f2_fft")]. Left: checked vs reference with the
-    identity line (Palmieri et al. 2014, Fig. 11). Right: relative error vs reference (log)."""
+    identity line (Palmieri et al. 2014, Fig. 11). Right: relative error vs reference (log).
+    At most 3 pairs (one colour / marker each); names: legend labels (default: reference
+    columns). Returns the Figure."""
     names = names or [ref for ref, _ in pairs]
     colors, markers = ["#2e6f9e", "#c8553d", "#3b8b5a"], ["o", "s", "^"]
     fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4.2))
@@ -561,7 +593,9 @@ def validity(df, x, y, by, threshold=0.01, band=None, band_label=None,
     that measures how far one is from its assumptions (vibration amplitude, speed ratio...).
     Log-log, one curve per value of `by` (numbers or text labels), a dashed line at the
     accepted error `threshold`, and optionally a grey band `band = (x_min, x_max)` showing
-    the range met in practice (e.g. the speeds a real cobot reaches)."""
+    the range met in practice (e.g. the speeds a real cobot reaches).
+    y values below 1e-9 are clipped to 1e-9 so that an exact match stays visible on the log
+    axis. Returns the Figure."""
     fig, ax = plt.subplots(figsize=(6.8, 4.4))
     if band is not None:
         ax.axvspan(*band, color="0.92", zorder=0, label=band_label)
@@ -594,7 +628,8 @@ def validity(df, x, y, by, threshold=0.01, band=None, band_label=None,
 
 def save(fig, name, df=None, folder="results"):
     """Write folder/name.png, folder/name.pdf and, if df is given, folder/name.csv (the data
-    behind the figure, so that it can be re-plotted or compared later). Returns the PNG path."""
+    behind the figure, so that it can be re-plotted or compared later). Returns the PNG path.
+    folder is relative to the working directory and created if needed."""
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)
     fig.savefig(path + ".png", bbox_inches="tight")

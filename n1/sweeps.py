@@ -11,6 +11,11 @@ stiffness_factor (k1 and k2 scaled together):
 
 Cost: ~0.3 ms per point (statics + modes + compliance), 10^4 points ~ 3 s.
 Columns: see evaluate(). Extra columns: pass extra=lambda p, q: {"name": value}.
+
+Fifth module of the chain params -> model -> modal -> simulate -> sweeps -> plots: it turns
+path-B results into tables with named columns, the only input of plots.py. A future model
+(N2, flexible links) only has to export the same columns to reuse the same figures.
+Conventions: see model.py (here q1, q2 are given in degrees, all other angles in rad).
 """
 import itertools
 
@@ -23,7 +28,7 @@ from n1.modal import (modal_analysis, tcp_mode_shape, strain_energy_share,
                       kinetic_energy_share, static_compliance, compliance_ellipse,
                       one_joint_frequency)
 
-N_MODES = 2
+N_MODES = 2                     # columns written per mode (f1, f2, phi11...)
 N_JOINTS = 2
 
 
@@ -32,15 +37,15 @@ N_JOINTS = 2
 # =============================================================================
 
 def scale_links(p: ArmParams, factor):
-    """Same geometry, link masses AND inertias multiplied by factor (lighter structure,
-    e.g. thinner walls). Motors (m_B, m_C) and payload (m_P) unchanged."""
+    """Same geometry, link masses AND inertias multiplied by factor [-] (lighter structure,
+    e.g. thinner walls). Motors (m_B, m_C) and payload (m_P) unchanged. Returns a new ArmParams."""
     return p.with_(m1=factor * p.m1, Ic1=factor * p.Ic1,
                    m2=factor * p.m2, Ic2=factor * p.Ic2)
 
 
 def scale_joints(p: ArmParams, factor):
-    """Both joint stiffnesses (and dampers) multiplied by factor: softer / stiffer reducers,
-    same ratio k2 / k1."""
+    """Both joint stiffnesses (and dampers) multiplied by factor [-]: softer / stiffer reducers,
+    same ratio k2 / k1. Returns a new ArmParams."""
     return p.with_(k1=factor * p.k1, k2=factor * p.k2, d1=factor * p.d1, d2=factor * p.d2)
 
 
@@ -49,8 +54,11 @@ def scale_joints(p: ArmParams, factor):
 # =============================================================================
 
 def evaluate(p: ArmParams, q, extra=None):
-    """Statics + modal analysis of arm p at the equilibrium pose q [rad] -> flat dict.
-    Columns:
+    """Statics + modal analysis of arm p at the equilibrium pose q -> flat dict (one table row).
+
+    Parameters: p (ArmParams); q (2,) equilibrium link angles [rad]; extra: optional callable
+    extra(p, q) -> dict of additional columns.
+    Columns (if the pose is unstable, only the columns up to f1, f2 are written):
       parameters of p (l1, m1, k1, ..., g, name)
       q1_deg, q2_deg                          pose [deg]
       x_elbow, y_elbow, x_tcp, y_tcp          elbow and TCP positions, base at (0, 0) [m]
@@ -63,10 +71,11 @@ def evaluate(p: ArmParams, q, extra=None):
       sag_x, sag_y                            TCP(q) - TCP(theta): flexible vs rigid arm [m]
       stable                                  False if K0 is not positive definite (buckling)
       f1, f2                                  natural frequencies [Hz] (NaN if not stable)
-      phi{i}{r}, e{i}{r}                      mode shapes, strain energy share of joint i, mode r
-      kin_{body}_{r}                          kinetic energy share of body (link1, elbow, link2,
-                                              wrist, payload) in mode r
-      Ux{r}, Uy{r}                            TCP mode shapes U = J phi [m/rad]
+      phi{i}{r}, e{i}{r}                      mass-normalised mode shape [see model.py] and
+                                              strain energy share [-] of joint i, mode r
+      kin_{body}_{r}                          kinetic energy share [-] of body (link1, elbow,
+                                              link2, wrist, payload) in mode r
+      Ux{r}, Uy{r}                            TCP mode shapes U = J phi (modal.tcp_mode_shape)
       C_max, C_min, C_angle_deg               static compliance ellipse at the TCP [m/N, deg]
       + the keys returned by extra(p, q)."""
     q = np.asarray(q, dtype=float)
@@ -83,7 +92,7 @@ def evaluate(p: ArmParams, q, extra=None):
     # statics
     dq = static_deflection(q, p)
     row["dq1_static"], row["dq2_static"] = dq
-    row["sag_x"], row["sag_y"] = tcp - joint_positions(q - dq, p)[2]
+    row["sag_x"], row["sag_y"] = tcp - joint_positions(q - dq, p)[2]   # q - dq = theta: rigid arm
 
     # modes
     try:
@@ -117,15 +126,36 @@ def evaluate(p: ArmParams, q, extra=None):
 # 3. Sweep
 # =============================================================================
 
-FACTORS = {"mass_factor": scale_links, "stiffness_factor": scale_joints}
+FACTORS = {"mass_factor": scale_links, "stiffness_factor": scale_joints}   # sweep keyword -> arm modifier
 
 
 def sweep(p: ArmParams, q1=0.0, q2=90.0, extra=None, **ranges):
     """Evaluate every combination of the given values -> DataFrame, one row per point.
-    q1, q2 in degrees; ranges: any ArmParams field, mass_factor (scale_links) or
-    stiffness_factor (scale_joints). The factors are applied after the fields and stored as columns.
+
+    Parameters
+    ----------
+    p : ArmParams
+        Base arm; each point is p with the swept values applied.
+    q1, q2 : float or array_like
+        Equilibrium link angles [deg] (default pose (0, 90) deg).
+    extra : callable, optional
+        Passed to evaluate: extra(p, q) -> dict of additional columns.
+    **ranges
+        Any ArmParams field (SI units), mass_factor (scale_links) or stiffness_factor
+        (scale_joints) [-]. The factors are applied after the fields and stored as columns.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per combination, columns of evaluate (+ mass_factor / stiffness_factor if
+        given), in itertools.product order (last argument varies fastest).
+
+    Notes
+    -----
     Each argument is a single value or an array: sweep(p, q2=np.linspace(-150, 150, 61), k1=[1e4, 2e4]).
-    Keep the number of varied parameters small (1 for curves, 2 for maps)."""
+    Keep the number of varied parameters small (1 for curves, 2 for maps).
+    Raises ValueError for an unknown parameter name.
+    """
     grid = {"q1": q1, "q2": q2, **ranges}
     unknown = set(ranges) - set(ArmParams.field_names()) - set(FACTORS)
     if unknown:
@@ -150,7 +180,8 @@ def sweep(p: ArmParams, q1=0.0, q2=90.0, extra=None, **ranges):
 # =============================================================================
 
 def relative_to(df, column, reference, by=None):
-    """column divided by its value on the reference row -> Series aligned with df.
+    """column divided by its value on the reference row -> Series aligned with df [-].
+    df: table from sweep; column: name of the column to normalise.
     reference: {column: value} identifying the row, matched with np.isclose, e.g.
         relative_to(df, "f1", {"mass_factor": 1.0, "stiffness_factor": 1.0}, by="m_P")
     gives f1 / f1 of the nominal design. by: the reference row is looked up in each group

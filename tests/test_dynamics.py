@@ -1,5 +1,5 @@
-""" Unit tests for n1/dynamics.py
-Each test compares a function of dynamics.py with a quantity computed independently
+""" Unit tests for n1/model.py (equations of motion, energies, kinematics)
+Each test compares a function of model.py with a quantity computed independently
 """
 
 import numpy as np
@@ -26,7 +26,7 @@ def make_arm(**changes):
     return ArmParams(**base)
 
 
-# helpers (independent of dynamics.py)
+# helpers (independent of model.py)
 
 def random_states(n=5, seed=0):
     """ n reproducible random (q, qd) pairs """

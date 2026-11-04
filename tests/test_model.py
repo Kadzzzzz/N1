@@ -1,4 +1,4 @@
-""" Unit tests for n1/statics.py
+""" Unit tests for n1/model.py (static equilibrium)
 Each test compares the static equilibrium with a quantity computed independently
 (force balance, closed-form deflection, direct <-> inverse round trip)
 """

@@ -2,7 +2,7 @@
 params -> model -> modal -> simulate -> sweeps -> plots.
 
 `ArmParams` describes one arm (geometry, masses, joint stiffness and damping, gravity) as a
-frozen, validated dataclass; every other module takes it as argument `p`. It also lumps the
+frozen and validated dataclass; every other module takes it as argument `p`. It also lumps the
 bodies into the composite coefficients used by model.py (inertia a1, a2, a3; gravity A, B).
 Reference sets: set A (nominal, UR16e-based design of Hubert et al. 2025a) and set B
 (Wu 2021, cross-check), by name with preset().

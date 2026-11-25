@@ -51,7 +51,7 @@ my_arm = ArmParams(l1=0.5, l2=0.45,
                    m2=3.0, lc2=0.20, Ic2=0.05,   # link 2 (elbow -> TCP)
                    k1=1.5e4, k2=1.0e4,           # joint stiffnesses [N m/rad]
                    m_P=3.0, name="My arm")       # payload at the TCP; gravity on by default
-# Invalid values are refused with a clear message, for example:
+# Invalid values are refused with a clear message, for example here negativ mass does not work:
 try:
     ArmParams(l1=0.5, l2=0.45, m1=-5.0, lc1=0.25, Ic1=0.1, m2=3.0, lc2=0.2, Ic2=0.05,
               k1=1e4, k2=1e4)

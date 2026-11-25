@@ -5,6 +5,7 @@
     V2  error vs vibration amplitude at the TCP   (assumption: small vibrations)
     V3  error vs shoulder speed / omega_1          (assumption: frozen configuration)
 """
+
 import time
 
 import numpy as np

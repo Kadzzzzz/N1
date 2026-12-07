@@ -17,3 +17,12 @@ Results/
 
 # IDE
 .idea/
+
+# Sorties générées par les scripts
+demo_results/
+workshop_results/
+
+# Fichiers de verrouillage LibreOffice
+.~lock.*#
+
+# Notes personnelles

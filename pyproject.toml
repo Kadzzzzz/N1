@@ -12,12 +12,10 @@ dependencies = [
     "scipy",
     "pandas",
     "matplotlib",
-    "sympy",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest"]
-app = ["panel", "bokeh"]
 
 [tool.setuptools]
 packages = ["n1"]

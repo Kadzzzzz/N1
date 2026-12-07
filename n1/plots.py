@@ -65,15 +65,66 @@ KINETIC_COLOR = "#2e6f9e"                   # bodies (where the mode moves)
 ARM_COLOR = "0.15"
 
 
-def use_style():
-    """Sober style for thesis figures: light grid, no top/right frame, 2 pt lines.
+SIZES = {                                   # figure sizes [inch] for the report (LaTeX)
+    "full": (5.3, 3.3),                     # \figfull = 0.85 \textwidth, about 134 mm
+    "half": (3.0, 2.3),                     # \fighalf = 0.49 \textwidth, about 77 mm
+}
+
+
+def use_style(context="screen"):
+    """Sober style for thesis figures: light grid, no top/right frame.
+    context="screen": 10 pt text, 2 pt lines (figures looked at on a screen).
+    context="paper": 9 pt text, 8 pt ticks and legend, 1.2 pt lines, for figures made at
+    their final printed size (SIZES) and included at 100 % in the report.
     Changes the global matplotlib rcParams; call once at the start of a script."""
+    if context not in ("screen", "paper"):
+        raise ValueError(f"context must be 'screen' or 'paper', not {context!r}")
     plt.rcParams.update({
         "figure.dpi": 110, "savefig.dpi": 200, "font.size": 10, "axes.titlesize": 10,
         "axes.grid": True, "grid.color": "0.88", "grid.linewidth": 0.6,
         "axes.spines.top": False, "axes.spines.right": False,
         "lines.linewidth": 2.0, "legend.frameon": False,
     })
+    if context == "paper":
+        plt.rcParams.update({
+            "font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
+            "xtick.labelsize": 8, "ytick.labelsize": 8,
+            "legend.fontsize": 8, "legend.title_fontsize": 8,
+            "lines.linewidth": 1.2, "axes.linewidth": 0.6,
+            "xtick.major.width": 0.6, "ytick.major.width": 0.6,
+            "legend.handlelength": 1.4, "legend.columnspacing": 0.8,
+            "legend.handletextpad": 0.4,
+            "pdf.fonttype": 42,             # text kept as text in the PDF (selectable)
+        })
+
+
+def _figsize(size, default):
+    """Figure size [inch]: SIZES[size] if size is given, else default."""
+    if size is None:
+        return default
+    if size not in SIZES:
+        raise ValueError(f"size must be one of {list(SIZES)} or None, not {size!r}")
+    return SIZES[size]
+
+
+def _place_legend(ax, handles, where, title=None):
+    """Legend of ax at `where`:
+    "outside": right of the axes (screen figures, long labels);
+    "top": above the axes, entries in columns (narrow report figures);
+    "inside": best place inside the axes; "none": no legend."""
+    if not handles or where == "none":
+        return
+    if where == "outside":
+        ax.legend(handles=handles, title=title, loc="upper left", bbox_to_anchor=(1.01, 1.0))
+    elif where == "top":
+        n = len(handles)
+        ncol = n if n <= 5 else -(-n // 2)              # one row up to 5 entries, else two
+        ax.legend(handles=handles, title=title, loc="lower center", ncol=ncol,
+                  bbox_to_anchor=(0.5, 1.02), borderaxespad=0.0)
+    elif where == "inside":
+        ax.legend(handles=handles, title=title, loc="best")
+    else:
+        raise ValueError(f"legend must be 'outside', 'top', 'inside' or 'none', not {where!r}")
 
 
 def label(column):
@@ -127,7 +178,8 @@ def _triangulation(x, y):
 # 1. Curves (F1)
 # =============================================================================
 
-def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False):
+def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False,
+          size=None, legend="outside", compact=False, xlabel=None, ylabels=None):
     """y (one column or a list) vs x, one curve per value of `by`.
     Colour = value of `by` (ordered colormap, light = small), line style = column of y.
     logx: logarithmic x axis (e.g. for a stiffness).
@@ -140,7 +192,16 @@ def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False):
         Column whose values give one curve each.
     ax : matplotlib Axes, optional
         Draw into it instead of a new figure.
-    ylabel, title : str, optional
+    ylabel, title, xlabel : str, optional
+    size : "full", "half" or None
+        Printed size of the figure (SIZES); None: screen size 6.4 x 4.2 inch.
+    legend : "outside", "top", "inside" or "none"
+        Where the legend goes (see _place_legend).
+    compact : bool
+        Short legend: the column `by` becomes the legend title and each entry is its value
+        alone ("0", "4", ... under "payload $m_P$ [kg]"), with no blank line.
+    ylabels : list of str, optional
+        Legend names of the y columns (default: their label without unit).
 
     Returns
     -------
@@ -148,7 +209,7 @@ def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False):
     """
     ys = [y] if isinstance(y, str) else list(y)
     if ax is None:
-        fig, ax = plt.subplots(figsize=(6.4, 4.2))
+        fig, ax = plt.subplots(figsize=_figsize(size, (6.4, 4.2)))
     else:
         fig = ax.figure
     groups = [(None, df)] if by is None else list(df.groupby(by))
@@ -160,22 +221,27 @@ def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False):
             ax.plot(sub[x], sub[column], linestyle=style, color=color)
     if logx:
         ax.set_xscale("log")
-    ax.set_xlabel(label(x))
+    ax.set_xlabel(xlabel or label(x))
     ax.set_ylabel(ylabel or label(ys[0]))
     if title:
         ax.set_title(title)
-    # one legend outside the axes: colours = values of by, then line styles = columns of y
-    handles = []
+    # legend: colours = values of by, then line styles = columns of y
+    names = ylabels or [_short(c) for c in ys]
+    handles, legend_title = [], None
     if by is not None:
-        handles += [Line2D([], [], color=c, label=_value_text(by, v))
-                    for (v, _), c in zip(groups, colors)]
+        if compact:
+            legend_title = label(by)
+            handles += [Line2D([], [], color=c, label=f"{v:g}" if not isinstance(v, str) else v)
+                        for (v, _), c in zip(groups, colors)]
+        else:
+            handles += [Line2D([], [], color=c, label=_value_text(by, v))
+                        for (v, _), c in zip(groups, colors)]
     if len(ys) > 1:
-        if handles:
+        if handles and not compact:
             handles.append(Line2D([], [], color="none", label=" "))       # blank line
-        handles += [Line2D([], [], color="0.3", linestyle=s, label=_short(c))
-                    for c, s in zip(ys, styles)]
-    if handles:
-        ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0))
+        handles += [Line2D([], [], color="0.3", linestyle=s, label=n)
+                    for n, s in zip(names, styles)]
+    _place_legend(ax, handles, legend, title=legend_title)
     fig.tight_layout()
     return fig
 
@@ -588,15 +654,17 @@ def parity(df, pairs, xlabel="reference [Hz]", ylabel="check [Hz]", names=None):
 
 
 def validity(df, x, y, by, threshold=0.01, band=None, band_label=None,
-             xlabel=None, ylabel="relative error of path B [-]", title=None):
+             xlabel=None, ylabel="relative error of path B [-]", title=None,
+             size=None, legend="outside"):
     """Error of the linearised model (path B) against path A, as a function of a quantity
     that measures how far one is from its assumptions (vibration amplitude, speed ratio...).
     Log-log, one curve per value of `by` (numbers or text labels), a dashed line at the
     accepted error `threshold`, and optionally a grey band `band = (x_min, x_max)` showing
     the range met in practice (e.g. the speeds a real cobot reaches).
     y values below 1e-9 are clipped to 1e-9 so that an exact match stays visible on the log
-    axis. Returns the Figure."""
-    fig, ax = plt.subplots(figsize=(6.8, 4.4))
+    axis. size ("full", "half" or None) and legend ("outside", "top", "inside", "none"):
+    as in lines(). Returns the Figure."""
+    fig, ax = plt.subplots(figsize=_figsize(size, (6.8, 4.4)))
     if band is not None:
         ax.axvspan(*band, color="0.92", zorder=0, label=band_label)
     groups = list(df.groupby(by, sort=False))
@@ -617,7 +685,8 @@ def validity(df, x, y, by, threshold=0.01, band=None, band_label=None,
     ax.set_ylabel(ylabel)
     if title:
         ax.set_title(title)
-    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8)
+    handles, _ = ax.get_legend_handles_labels()
+    _place_legend(ax, handles, legend)
     fig.tight_layout()
     return fig
 

@@ -1,6 +1,9 @@
-"""N1: all figures and tables of the notes (Q1 to Q4). Run from the repository root:
+"""N1: all figures and tables of the report (Q1 to Q4). Run from the repository root:
     python main.py
-Writes results/<name>.png and results/<name>.csv (no window, no PDF)."""
+PAPER = True: figures made at their printed size (plots.SIZES) for the LaTeX report, no
+titles (the captions carry them), written as figures/<name>.pdf (vector, included by LaTeX)
+and figures/<name>.png. PAPER = False: screen figures with titles, as before.
+Tables and the data of each figure: results/<name>.csv (no window)."""
 import os
 
 import numpy as np
@@ -19,7 +22,9 @@ from n1 import plots
 # =============================================================================
 # Settings and helpers
 # =============================================================================
-plots.use_style()
+PAPER = True                                  # True: report figures; False: screen figures
+FIG_DIR = "figures" if PAPER else "results"   # where the figures go (LaTeX: figures/)
+plots.use_style("paper" if PAPER else "screen")
 p = set_A()                                   # nominal arm (Hubert et al. 2025a)
 PAYLOADS = [0, 4, 8, 12, 16]                  # [kg]
 POSES = [0, 90, 150]                          # elbow angles [deg]: stretched, bent, after veering
@@ -38,12 +43,41 @@ plots.LABELS.update({                         # axis labels of the new columns
     "h_peak2": "peak of mode 2 [mm/N]",
     "Sh1": r"shoulder sensitivity of the highest peak $S^h_1$ [-]",
 })
+if PAPER:                                     # shorter labels: the figures are 77 mm wide
+    plots.LABELS.update({
+        "q1_deg": r"$q_1$ [deg]", "q2_deg": r"$q_2$ [deg]", "m_P": r"$m_P$ [kg]",
+        "k1_ratio": r"$k_1/k_\mathrm{nom}$ [-]", "k2_ratio": r"$k_2/k_\mathrm{nom}$ [-]",
+        "k1_over_k2": r"$k_1/k_2$", "mass_factor": r"link mass factor $\lambda$ [-]",
+        "f_Hz": "frequency [Hz]", "Sh1": r"$S^h_1$ [-]",
+    })
+
+FREQ = "natural frequency [Hz]"
+LEG = dict(legend="top", compact=True)        # legend of the half-width figures
+
+
+def T(text):
+    """Figure title: kept on screen, removed in the report (the caption replaces it)."""
+    return None if PAPER else text
+
+
+def size(kind):
+    """'full' or 'half' in the report, screen size otherwise."""
+    return kind if PAPER else None
+
+
+def legend_kw():
+    """Legend options: compact, above the axes in the report; as before on screen."""
+    return LEG if PAPER else {}
 
 
 def save_png(fig, name, df=None, folder="results"):
-    """Write folder/name.png and, if df is given, folder/name.csv; then close the figure."""
+    """Write FIG_DIR/name.png (+ name.pdf in the report) and, if df is given,
+    folder/name.csv; then close the figure. The name is kept for the existing calls."""
+    os.makedirs(FIG_DIR, exist_ok=True)
     os.makedirs(folder, exist_ok=True)
-    fig.savefig(os.path.join(folder, name + ".png"), dpi=200, bbox_inches="tight")
+    fig.savefig(os.path.join(FIG_DIR, name + ".png"), dpi=300, bbox_inches="tight")
+    if PAPER:
+        fig.savefig(os.path.join(FIG_DIR, name + ".pdf"), bbox_inches="tight")
     if df is not None:
         df.to_csv(os.path.join(folder, name + ".csv"), index=False)
     plt.close(fig)
@@ -60,7 +94,8 @@ def save_table(table, name, folder="results"):
 # Q1: influence of the configuration (pose, payload) on the natural frequencies
 # =============================================================================
 df_q2 = sweep(p, q2=Q2, m_P=PAYLOADS)         # one row per (q2, payload)
-fig = plots.lines(df_q2, "q2_deg", ["f1", "f2"], by="m_P", ylabel="natural frequency [Hz]")
+fig = plots.lines(df_q2, "q2_deg", ["f1", "f2"], by="m_P", ylabel=FREQ,
+                  size=size("full"), compact=PAPER)
 save_png(fig, "F1_frequencies_vs_elbow_angle", df_q2)
 
 extract = df_q2[df_q2["q2_deg"].isin(ANGLES)]
@@ -74,7 +109,7 @@ for m in PAYLOADS:                            # gravity stiffness / joint stiffn
 for q2 in [0, 90]:                            # shoulder angle: only acts through gravity
     df_q1 = sweep(p, q1=Q2, q2=q2, m_P=PAYLOADS)
     fig = plots.lines(df_q1, "q1_deg", ["f1", "f2"], by="m_P",
-                      ylabel="natural frequency [Hz]", title=f"$q_2$ = {q2}°")
+                      ylabel=FREQ, title=T(f"$q_2$ = {q2}°"), size=size("half"), **legend_kw())
     fig.axes[0].set_ylim(bottom=0)
     save_png(fig, f"F1b_frequencies_vs_shoulder_angle_q2_{q2}", df_q1)
 
@@ -95,7 +130,7 @@ for joint in (1, 2):
     df_k = sweep(p, q2=POSES, m_P=M_LOAD, **{f"k{joint}": RATIOS * K_NOM})
     df_k[f"k{joint}_ratio"] = df_k[f"k{joint}"] / K_NOM
     fig = plots.lines(df_k, f"k{joint}_ratio", ["f1", "f2"], by="q2_deg", logx=True,
-                      ylabel="natural frequency [Hz]", title=f"$m_P$ = {M_LOAD} kg")
+                      ylabel=FREQ, title=T(f"$m_P$ = {M_LOAD} kg"), size=size("half"), **legend_kw())
     fig.axes[0].set_yscale("log")
     fig.axes[0].axvline(1.0, color="0.4", lw=0.8, ls=":")       # set A
     save_png(fig, f"F2{'ab'[joint - 1]}_frequencies_vs_k{joint}", df_k)
@@ -106,7 +141,8 @@ for col, mode, name in [("S11", 1, "F2c_sensitivity_mode1_vs_elbow_angle"),
                         ("S21", 2, "F2d_sensitivity_mode2_vs_elbow_angle")]:
     fig = plots.lines(df_S, "q2_deg", col, by="m_P",
                       ylabel=fr"shoulder sensitivity $S_{{{mode},1}}$ [-]",
-                      title=fr"mode {mode}: % change of $f_{mode}$ per % change of $k_1$")
+                      title=T(fr"mode {mode}: % change of $f_{mode}$ per % change of $k_1$"),
+                      size=size("half"), **legend_kw())
     fig.axes[0].set_ylim(-0.02, 0.52)
     fig.axes[0].axhline(0.25, color="0.4", lw=0.8, ls=":")      # above: shoulder dominates
     save_png(fig, name, df_S)
@@ -125,7 +161,8 @@ df_rat = add_stiffness_sensitivities(sweep(p, q2=Q2, m_P=M_LOAD, k1=[r * K_NOM f
 df_rat["k1_over_k2"] = df_rat["k1"] / df_rat["k2"]
 fig = plots.lines(df_rat, "q2_deg", "S11", by="k1_over_k2",
                   ylabel=r"shoulder sensitivity $S_{1,1}$ [-]",
-                  title=f"mode 1, $m_P$ = {M_LOAD} kg, $k_2 = k_{{nom}}$")
+                  title=T(f"mode 1, $m_P$ = {M_LOAD} kg, $k_2 = k_{{nom}}$"),
+                  size=size("full"), compact=PAPER)
 fig.axes[0].set_ylim(-0.02, 0.52)
 fig.axes[0].axhline(0.25, color="0.4", lw=0.8, ls=":")
 save_png(fig, "F2e_sensitivity_vs_elbow_angle_stiffness_ratio", df_rat)
@@ -153,7 +190,8 @@ df3a["f1_rel"] = relative_to(df3a, "f1", {"mass_factor": 1.0}, by=["q2_deg", "m_
 for q2 in POSES:
     sub = df3a[df3a["q2_deg"] == q2]
     fig = plots.lines(sub, "mass_factor", "f1_rel", by="m_P",
-                      ylabel=r"$f_1/f_{1,\mathrm{nom}}$ [-]", title=fr"$q_2 = {q2}^\circ$")
+                      ylabel=r"$f_1/f_{1,\mathrm{nom}}$ [-]", title=T(fr"$q_2 = {q2}^\circ$"),
+                      size=size("half"), **legend_kw())
     save_png(fig, f"F3a_f1_vs_link_mass_factor_q2_{q2}", sub)
 
 # F3b: mass sensitivity S_m = -kin/2 of each body vs q2, one figure per body and mode
@@ -161,9 +199,12 @@ df3b = df_q2.copy()
 for b, name in BODIES.items():
     for r in (1, 2):
         df3b[f"Sm_{b}_{r}"] = -0.5 * df3b[f"kin_{b}_{r}"]
+        symbol = {"link1": "1", "link2": "2", "payload": "P"}[b]
         fig = plots.lines(df3b, "q2_deg", f"Sm_{b}_{r}", by="m_P",
-                          ylabel=f"mass sensitivity of the {name}, mode {r} [-]",
-                          title=f"% change of $f_{r}$ per % change of the {name} mass")
+                          ylabel=(fr"$S^m_{{{r},{symbol}}}$ ({name}) [-]" if PAPER
+                                  else f"mass sensitivity of the {name}, mode {r} [-]"),
+                          title=T(f"% change of $f_{r}$ per % change of the {name} mass"),
+                          size=size("half"), **legend_kw())
         fig.axes[0].set_ylim(-0.52, 0.02)
         save_png(fig, f"F3b_mass_sensitivity_{b}_mode{r}_vs_elbow_angle", df3b)
 
@@ -224,7 +265,8 @@ def peak_columns(arm, q):
 def plot_peaks(df, x, title, logx=False):
     """Peak of mode 1 (solid) and of mode 2 (dashed) vs x, one colour per pose."""
     return plots.lines(df, x, ["h_peak1", "h_peak2"], by="q2_deg", logx=logx,
-                       ylabel="peak of the FRF, worst direction [mm/N]", title=title)
+                       ylabel="peak height [mm/N]" if PAPER else "peak of the FRF, worst direction [mm/N]",
+                       title=T(title), size=size("half"), ylabels=["mode 1", "mode 2"], **legend_kw())
 
 
 # F4a / F4b: what an FRF looks like, and the quick effect of k1 and of the link mass
@@ -236,8 +278,9 @@ for name, (col, arms) in examples.items():
     df_frf = pd.concat([pd.DataFrame({"f_Hz": FREQS, "amp_mm_per_N": 1e3 * frf_worst(np.radians([0, 90]), arm), col: v})
                         for v, arm in arms.items()], ignore_index=True)
     fig = plots.lines(df_frf, "f_Hz", "amp_mm_per_N", by=col,
-                      ylabel="TCP displacement per force, worst direction [mm/N]",
-                      title=fr"FRF at the TCP, $q_2 = 90^\circ$, $m_P$ = {M_LOAD} kg, $\zeta$ = {ZETA:.0%}")
+                      ylabel="receptance [mm/N]" if PAPER else "TCP displacement per force, worst direction [mm/N]",
+                      title=T(fr"FRF at the TCP, $q_2 = 90^\circ$, $m_P$ = {M_LOAD} kg, $\zeta$ = {ZETA:.0%}"),
+                      size=size("half"), **legend_kw())
     fig.axes[0].set_yscale("log")
     save_png(fig, name, df_frf)
 
@@ -291,16 +334,18 @@ def shoulder_sensitivity(arm, q):
 
 df_S4 = sweep(p, q2=np.linspace(-180, 180, 121), m_P=PAYLOADS, extra=shoulder_sensitivity)
 fig = plots.lines(df_S4, "q2_deg", "Sh1", by="m_P",
-                  title=r"% increase of the highest peak per % decrease of $k_1$ (elbow: $1 - S^h_1$)")
+                  title=T(r"% increase of the highest peak per % decrease of $k_1$ (elbow: $1 - S^h_1$)"),
+                  size=size("full"), compact=PAPER)
 ax = fig.axes[0]
 q2 = np.radians(Q2)
 AC2 = p.l1**2 + p.l2**2 + 2 * p.l1 * p.l2 * np.cos(q2)         # squared lever arm of the shoulder
 ax.plot(Q2, AC2 / (AC2 + p.l2**2), "k--", lw=1.2)               # keeps the legend of plots.lines
-ax.text(0, -0.6, "dashed: shoulder share of the\nstatic compliance (lever arms)", ha="center", fontsize=8)
+if not PAPER:                                                   # in the report: in the caption
+    ax.text(0, -0.6, "dashed: shoulder share of the\nstatic compliance (lever arms)", ha="center", fontsize=8)
 ax.axhline(0.5, color="0.4", lw=0.8, ls=":")                    # above: shoulder dominates
 save_png(fig, "F4g_peak_sensitivity_shoulder_vs_elbow_angle", df_S4)
 extract = df_S4[df_S4["q2_deg"].isin([0, 90, 120, 150, 180])]
 save_table(extract.pivot_table(index="q2_deg", columns="m_P", values="Sh1").round(3),
            "T4_peak_sensitivity_shoulder")
 
-print("\nDone: figures and tables in results/")
+print(f"\nDone: figures in {FIG_DIR}/, tables and data in results/")

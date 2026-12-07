@@ -21,6 +21,7 @@ Results/
 # Sorties générées par les scripts
 demo_results/
 workshop_results/
+tutorial_results/
 
 # Fichiers de verrouillage LibreOffice
 .~lock.*#

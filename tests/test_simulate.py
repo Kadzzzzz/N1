@@ -7,7 +7,7 @@ synthetic signals with known frequencies)
 import numpy as np
 import pytest
 
-from n1.params import ArmParams
+from n1.params import set_A
 from n1.model import mass_matrix, tcp_jacobian, motor_angles_for_equilibrium_pose
 from n1.modal import modal_analysis, linearized_matrices, with_joint_damping
 from n1.simulate import (simulate, free_vibration, hammer_velocity, vibration_energy,
@@ -18,14 +18,7 @@ from n1.simulate import (simulate, free_vibration, hammer_velocity, vibration_en
 
 def make_arm(**changes):
     """ Reference arm: set A (UR16e, Hubert et al. 2025a), gravity and 16 kg payload """
-    m1, lc1, I_A1 = 4.83, 0.377, 0.794
-    base = dict(l1=0.4784, l2=0.480,
-                m1=m1, lc1=lc1, Ic1=I_A1 - m1 * lc1 ** 2,
-                m2=3.65, lc2=0.352, Ic2=0.037,
-                k1=1e4, k2=1e4,
-                m_P=16.0, g=9.81)
-    base.update(changes)
-    return ArmParams(**base)
+    return set_A(**{"m_P": 16.0, "g": 9.81, **changes})
 
 
 Q_EQ = np.radians([0.0, 90.0])          # elbow at 90 deg: f = 4.602 / 11.606 Hz

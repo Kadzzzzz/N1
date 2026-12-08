@@ -6,22 +6,14 @@ Each test compares the static equilibrium with a quantity computed independently
 import numpy as np
 import pytest
 
-from n1.params import ArmParams
+from n1.params import set_A
 from n1.model import (gravity_vector, stability_control, motor_angles_for_equilibrium_pose,
                         equilibrium_pose_from_motor_angle, static_deflection)
 
 
 def make_arm(**changes):
     """ Reference arm: set A (UR16e, Hubert et al. 2025a) with gravity, wrist and payload """
-    m1, lc1, I_A1 = 4.83, 0.377, 0.794
-    base = dict(l1=0.4784, l2=0.480,
-                m1=m1, lc1=lc1, Ic1=I_A1 - m1 * lc1 ** 2,
-                m2=3.65, lc2=0.352, Ic2=0.037,
-                k1=1e4, k2=1e4,
-                m_B=1.0, m_C=0.5, m_P=16.0,
-                g=9.81)
-    base.update(changes)
-    return ArmParams(**base)
+    return set_A(**{"m_B": 1.0, "m_C": 0.5, "m_P": 16.0, "g": 9.81, **changes})
 
 
 def deg(*angles):

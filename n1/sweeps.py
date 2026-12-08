@@ -12,7 +12,7 @@ stiffness_factor (k1 and k2 scaled together):
 Cost: ~0.3 ms per point (statics + modes + compliance), 10^4 points ~ 3 s.
 Columns: see evaluate(). Extra columns: pass extra=lambda p, q: {"name": value}.
 
-Fifth module of the chain params -> model -> modal -> simulate -> sweeps -> plots: it turns
+Fourth module of the chain params -> model -> modal -> sweeps -> plots: it turns
 path-B results into tables with named columns, the only input of plots.py. A future model
 (N2, flexible links) only has to export the same columns to reuse the same figures.
 Conventions: see model.py (here q1, q2 are given in degrees, all other angles in rad).

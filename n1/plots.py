@@ -1,5 +1,5 @@
-"""Figures of the N1 study: last module of the chain params -> model -> modal -> simulate ->
-sweeps -> plots, called by main.py and verification.py.
+"""Figures of the N1 study: last module of the chain params -> model -> modal -> sweeps ->
+plots, called by main.py, verification.py and the notebooks.
 
 Design principle: every function takes a pandas DataFrame (one row per computed point,
 columns named as in sweeps.evaluate) and column names, never a model object. The same
@@ -7,18 +7,18 @@ functions will therefore plot the N2 / N3 results, as long as they use the same 
 Each function returns the matplotlib Figure; save() writes it (PNG + PDF) with its data (CSV).
 Angles are read from the *_deg columns (degrees); other units as in sweeps.evaluate.
 
-    F1  lines            f1, f2 vs elbow angle, one curve per payload
-    F2  inertia_collapse f vs inertia seen by a joint, against f = sqrt(k / J) / 2 pi
-        first_mode_bounds f1 between its Dunkerley (lower) and Rayleigh (upper) bounds
-    F3  energy_budget    where each mode stores its strain (joints) and kinetic (bodies) energy
-        colormap         any quantity over two parameters (e.g. dominant joint over q2 x payload,
-                         gravity effect over q1 x stiffness)
-    F4  iso_frequency    mass / stiffness exchange: which stiffness keeps f1 when links get lighter
-    F6  stiffness_curves f1, f2 vs k2 / k1, between the shoulder-only and elbow-only frequencies
-        stiffness_map    f over the (k1, k2) plane: which joint limits the frequency
-    F5  workspace        f1 map over the TCP positions + arm, compliance ellipses, mode direction
-    V1  parity           two computations of the same quantity (path A vs B, later N1 vs N2)
-    V2-3 validity        error of path B vs a dimensionless amplitude or speed, with a threshold
+    lines             f1, f2 vs elbow angle, one curve per payload
+    inertia_collapse  f vs inertia seen by a joint, against f = sqrt(k / J) / 2 pi
+    first_mode_bounds f1 between its Dunkerley (lower) and Rayleigh (upper) bounds
+    energy_budget     where each mode stores its strain (joints) and kinetic (bodies) energy
+    colormap          any quantity over two parameters (e.g. dominant joint over q2 x payload,
+                      gravity effect over q1 x stiffness)
+    iso_frequency     mass / stiffness exchange: which stiffness keeps f1 when links get lighter
+    stiffness_curves  f1, f2 vs k2 / k1, between the shoulder-only and elbow-only frequencies
+    stiffness_map     f over the (k1, k2) plane: which joint limits the frequency
+    workspace         f1 map over the TCP positions + arm, compliance ellipses, mode direction
+    parity            two computations of the same quantity (path A vs B, later N1 vs N2)
+    validity          error of path B vs a dimensionless amplitude or speed, with a threshold
 """
 import os
 
@@ -175,7 +175,7 @@ def _triangulation(x, y):
 
 
 # =============================================================================
-# 1. Curves (F1)
+# 1. Curves
 # =============================================================================
 
 def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False,
@@ -247,7 +247,7 @@ def lines(df, x, y, by=None, ax=None, ylabel=None, title=None, logx=False,
 
 
 # =============================================================================
-# 2. Frequency vs inertia (F2)
+# 2. Frequency vs inertia
 # =============================================================================
 
 def inertia_collapse(df, mode=1, joint=1, ax=None, colorbar=True):
@@ -331,7 +331,7 @@ def first_mode_bounds(df, ax=None):
 
 
 # =============================================================================
-# 3. Energy budget (F3) and maps over two parameters
+# 3. Energy budget and maps over two parameters
 # =============================================================================
 
 def energy_budget(df, mode=1, label_column=None):
@@ -413,7 +413,7 @@ def colormap(df, x, y, z, by=None, levels=21, contours=None, cmap="viridis",
 
 
 # =============================================================================
-# 4. Mass / stiffness exchange (F4)
+# 4. Mass / stiffness exchange
 # =============================================================================
 
 def iso_frequency(df, x="mass_factor", y="stiffness_factor", f="f1", by=None,
@@ -460,7 +460,7 @@ def iso_frequency(df, x="mass_factor", y="stiffness_factor", f="f1", by=None,
 
 
 # =============================================================================
-# 4b. Joint stiffness (F6)
+# 5. Joint stiffness
 # =============================================================================
 
 def _log_ticks(ax, axis):
@@ -479,7 +479,7 @@ def stiffness_curves(df, by="m_P", ax=None):
     f1 stays below both (Rayleigh) and follows the smaller one: the softer joint limits f1,
     and stiffening the other one stops paying once f1 has reached its plateau.
     With g = 0, f / sqrt(k1) depends only on k2 / k1: this figure holds the whole joint
-    stiffness dependence, up to the common scale sqrt(k1) shown by F4.
+    stiffness dependence, up to the common scale sqrt(k1).
     Reads k1, k2, f1, f2, f_sh, f_el; the title shows the k1 of the first row. Returns the Figure."""
     if ax is None:
         fig, ax = plt.subplots(figsize=(6.8, 4.4))
@@ -573,7 +573,7 @@ def stiffness_map(df, f="f1", by=None, nominal=None, box=None, levels=None):
 
 
 # =============================================================================
-# 5. Workspace view (F5)
+# 6. Workspace view
 # =============================================================================
 
 def workspace(df, f="f1", arms=None, cmap="viridis"):
@@ -622,7 +622,7 @@ def workspace(df, f="f1", arms=None, cmap="viridis"):
 
 
 # =============================================================================
-# 6. Verification (V1)
+# 7. Verification
 # =============================================================================
 
 def parity(df, pairs, xlabel="reference [Hz]", ylabel="check [Hz]", names=None):

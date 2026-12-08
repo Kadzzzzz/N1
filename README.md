@@ -114,8 +114,8 @@ Linearisation about a static equilibrium, M0 α'' + K0 α = 0 with M0 = M(q_eq),
 | `hammer_response` | `hammer_response(q_eq, p, impulse, t, zetas)` | Linear response (α, η) to a TCP impulse [N s] |
 
 ### `simulate.py`: non-linear model
-Time integration of `model.rhs` (DOP853), frequency extraction by FFT, point-to-point motions and
-validity checks of the linear model: initial state, `p`, motor law → time histories, frequencies.
+Beside the main chain: the other way of solving the problem, by time integration of `model.rhs`
+(DOP853), with FFT, point-to-point motions and validity checks of path B: initial state, `p`, motor law → time histories.
 
 | Name | Signature (short) | Description |
 |---|---|---|
@@ -169,7 +169,7 @@ Figures that read DataFrames with the columns above (never a model object): Data
 | `SIZES` | `{"full": ..., "half": ...}` | Printed figure sizes for the report [inch] |
 | `use_style` | `use_style(context="screen")` | Global style, `"screen"` or `"paper"` |
 | `label` | `label(column)` | Axis label of a column |
-| `lines` | `lines(df, x, y, by=None, ...)` | y vs x, one curve per value of `by` (F1) |
+| `lines` | `lines(df, x, y, by=None, ...)` | y vs x, one curve per value of `by` |
 | `inertia_collapse` | `inertia_collapse(df, mode=1, joint=1, ...)` | f vs inertia seen by a joint, against √(k/J)/2π |
 | `first_mode_bounds` | `first_mode_bounds(df, ax=None)` | f1 between its Dunkerley and Rayleigh bounds |
 | `energy_budget` | `energy_budget(df, mode=1, label_column=None)` | Strain (joints) and kinetic (bodies) shares, one panel per row |
@@ -244,7 +244,8 @@ N1/
 ├── N1_tutorial_exercises.ipynb  same, exercises left empty
 ├── main.py                      figures and tables of the report
 ├── verification.py              validity of path B against path A (~3 min)
-├── figures/                     figures of the report (tracked)
+├── figures/                     figures of the report, written by main.py (tracked)
 ├── pyproject.toml, requirements.txt
-└── results/                     generated tables and figures (not tracked)
+├── results/                     tables and figure data of the scripts (not tracked)
+└── tutorial_results/            outputs of the notebooks (not tracked)
 ```

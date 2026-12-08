@@ -1,9 +1,9 @@
 """Validity of the linearised modal analysis (path B) against the full non-linear model
 (path A), over the whole range of use. Run: python verification.py (~3 min).
 
-    V1  same frequencies at rest, over a grid of poses and payloads (gravity included)
-    V2  error vs vibration amplitude at the TCP   (assumption: small vibrations)
-    V3  error vs shoulder speed / omega_1          (assumption: frozen configuration)
+    - same frequencies at rest, over a grid of poses and payloads (gravity included)
+    - error vs vibration amplitude at the TCP   (assumption: small vibrations)
+    - error vs shoulder speed / omega_1          (assumption: frozen configuration)
 """
 
 import time
@@ -28,7 +28,7 @@ def name(q2, m):
     return f"q2 = {q2} deg, {m} kg"
 
 
-# V1 - path A vs path B at rest, grid of poses x payloads (5 s free vibration, FFT).
+# Path A vs path B at rest, grid of poses x payloads (5 s free vibration, FFT).
 # The initial velocity is put on phi_1 + phi_2, so that both modes are excited at every pose.
 # A hammer blow at the TCP misses a mode whenever the blow is perpendicular to its TCP motion,
 # and excites nothing at all along a stretched arm (J^T I = 0): e.g. a diagonal blow at
@@ -42,12 +42,12 @@ def fft_frequencies(arm, q):
 start = time.perf_counter()
 df_v1 = sweep(p, q1=[-45, 0, 45], q2=np.linspace(-150, 150, 13), m_P=[0, 8, 16],
               extra=fft_frequencies)
-print(f"V1: {len(df_v1)} simulations in {time.perf_counter() - start:.0f} s")
+print(f"path A vs B: {len(df_v1)} simulations in {time.perf_counter() - start:.0f} s")
 fig = plots.parity(df_v1, [("f1", "f1_fft"), ("f2", "f2_fft")], names=["mode 1", "mode 2"],
                    xlabel="modal analysis (path B) [Hz]", ylabel="simulation + FFT (path A) [Hz]")
-plots.save(fig, "V1_path_A_vs_B_grid", df_v1)
+plots.save(fig, "path_A_vs_B_grid", df_v1)
 
-# V2 - small-vibration assumption: start on mode 1 with a given TCP amplitude
+# Small-vibration assumption: start on mode 1 with a given TCP amplitude
 rows = []
 for q2, m in CONFIGS:
     arm, q = p.with_(m_P=m), np.radians([0.0, q2])
@@ -62,9 +62,9 @@ df_v2 = pd.DataFrame(rows)
 fig = plots.validity(df_v2, "amplitude_mm", "error_f1", by="config",
                      xlabel="vibration amplitude at the TCP [mm]",
                      title="Small-vibration assumption (mode 1)")
-plots.save(fig, "V2_validity_amplitude", df_v2)
+plots.save(fig, "validity_amplitude", df_v2)
 
-# V3 - frozen-configuration assumption: shoulder turning at omega, g = 0
+# Frozen-configuration assumption: shoulder turning at omega, g = 0
 rows = []
 for q2, m in CONFIGS:
     arm = p.with_(m_P=m, g=0.0)
@@ -81,6 +81,6 @@ fig = plots.validity(df_v3, "speed_ratio", "error_max", by="config",
                      band=(0.02, real), band_label=f"UR16e shoulder <= 120 deg/s (<= {real:.2f})",
                      xlabel=r"shoulder speed / $\omega_1$ [-]",
                      title="Frozen-configuration assumption (worst of modes 1, 2)")
-plots.save(fig, "V3_validity_speed", df_v3)
+plots.save(fig, "validity_speed", df_v3)
 
 plt.show()

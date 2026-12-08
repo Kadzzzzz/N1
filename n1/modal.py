@@ -2,7 +2,7 @@
     M0 alpha'' + K0 alpha = 0,   M0 = M(q_eq),   K0 = K + dG/dq(q_eq)   (Huynh et al. 2020, eq. 18)
 alpha = q - q_eq: small joint deflection about the equilibrium, motors locked at theta_eq.
 
-Third module of the chain params -> model -> modal -> simulate -> sweeps -> plots; uses the
+Third module of the chain params -> model -> modal -> sweeps -> plots; uses the
 matrices of model.py and provides everything derived from the linear model: modes, energy
 shares (strain per joint, kinetic per body), static compliance at the TCP, damping, and
 linear responses (FRF, hammer test). The linearisation is in the vibration alpha, not in q:
@@ -269,8 +269,9 @@ def with_joint_damping(p: ArmParams, zeta: float, q_ref):
     Notes
     -----
     D = (2 zeta / omega_1) K: mode 1 has zeta at q_ref, mode r has zeta * omega_r / omega_1
-    (stiffness-proportional damping). [CHECK: exact only for g = 0; with gravity D is
-    proportional to K, not to K0 = K + dG/dq.]
+    (stiffness-proportional damping). Exact for g = 0 only: with gravity, D is proportional
+    to K, not to K0 = K + dG/dq, so these damping ratios are approximate (modal_damping
+    with model='joint' gives the values actually obtained).
     """
     f, _ = modal_analysis(q_ref, p)
     beta = 2 * zeta / (2 * np.pi * f[0])

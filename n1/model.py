@@ -1,6 +1,7 @@
 """Model of the N1 arm: equations of motion, kinematics and static equilibrium.
 
-Second module of the chain params -> model -> modal -> simulate -> sweeps -> plots.
+Second module of the chain params -> model -> modal -> sweeps -> plots; also used by
+simulate.py (path A, beside the chain).
 Full non-linear model, rigid links and elastic joints, reduced form of De Luca & Book
 (2008, eq. 13.9), topology of Pietruś & Gierlak (2023):
 

@@ -5,8 +5,10 @@
 3. Point-to-point motion and residual vibration.
 4. Validity of the linearised model: frequencies measured on the non-linear model at large
    amplitude or while the arm moves, to compare with modal.py.
-Fourth module of the chain params -> model -> modal -> simulate -> sweeps -> plots; used by
-verification.py. No small-vibration assumption here; motors are still imposed (open loop).
+Beside the chain params -> model -> modal -> sweeps -> plots: the other way of solving the
+same problem (uses params, model and modal; no other module uses it). Used by verification.py,
+the tests and for motions. No small-vibration assumption here; motors are still imposed
+(open loop).
 Conventions: see model.py.
 """
 import numpy as np
@@ -297,9 +299,9 @@ def rotating_frequencies(q2, p: ArmParams, omega, t_end=8.0, kick=0.02):
     do not depend on q1, so any difference comes from the motion itself (Coriolis and
     centrifugal terms). Steady rotation q1 = omega t needs the elbow motor offset
     theta2 = q2 + a2 sin(q2) omega^2 / k2, which balances the centrifugal torque.
-    kick: initial velocity [rad/s] along phi_1 + phi_2, to excite both modes.
-    [CHECK: phi is mass-normalised, so kick * phi has units rad/s per sqrt(kg m^2); the
-    actual velocity amplitude depends on the arm.]
+    kick: initial modal velocity [sqrt(kg m^2) rad/s] given to modes 1 and 2, to excite both:
+    the extra joint velocity is kick * (phi_1 + phi_2) [rad/s]; since phi is mass-normalised,
+    its amplitude depends on the inertia of the arm.
     Returns f [Hz] (ascending), measured over t_end [s]."""
     if p.g != 0.0:
         raise ValueError("rotating_frequencies: use g = 0 (gravity would also change f with q1)")

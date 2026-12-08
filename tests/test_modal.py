@@ -6,7 +6,7 @@ Each test compares the modal analysis with a quantity computed independently
 import numpy as np
 import pytest
 
-from n1.params import ArmParams, set_A
+from n1.params import set_A
 from n1.model import tcp_position, tcp_jacobian
 from n1.modal import (linearized_matrices, modal_analysis, tcp_mode_shape, strain_energy_share,
                       static_compliance, compliance_ellipse, with_joint_damping, modal_damping,
@@ -17,14 +17,7 @@ from n1.simulate import free_vibration, hammer_velocity
 
 def make_arm(**changes):
     """ Reference arm: set A (UR16e, Hubert et al. 2025a), no payload, no gravity """
-    m1, lc1, I_A1 = 4.83, 0.377, 0.794
-    base = dict(l1=0.4784, l2=0.480,
-                m1=m1, lc1=lc1, Ic1=I_A1 - m1 * lc1 ** 2,
-                m2=3.65, lc2=0.352, Ic2=0.037,
-                k1=1e4, k2=1e4,
-                g=0.0)
-    base.update(changes)
-    return ArmParams(**base)
+    return set_A(**{"m_P": 0.0, "g": 0.0, **changes})
 
 
 def deg(*angles):
@@ -298,7 +291,7 @@ def test_T22_hammer_damped_envelope():
         assert np.max(np.abs(eta[r]) / envelope) > 0.999
 
 # ---------------------------------------------------------------------------
-# Kinetic energy share (figures F3)
+# Kinetic energy share (plots.energy_budget)
 # ---------------------------------------------------------------------------
 
 def test_T23_kinetic_energy_share():

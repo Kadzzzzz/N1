@@ -96,11 +96,11 @@ def save_table(table, name, folder="results"):
 df_q2 = sweep(p, q2=Q2, m_P=PAYLOADS)         # one row per (q2, payload)
 fig = plots.lines(df_q2, "q2_deg", ["f1", "f2"], by="m_P", ylabel=FREQ,
                   size=size("full"), compact=PAPER)
-save_png(fig, "F1_frequencies_vs_elbow_angle", df_q2)
+save_png(fig, "frequencies_vs_elbow_angle", df_q2)
 
 extract = df_q2[df_q2["q2_deg"].isin(ANGLES)]
 save_table(extract.pivot_table(index="q2_deg", columns="m_P", values=["f1", "f2"]).round(2),
-           "F1_table_extract")
+           "table_frequencies_extract")
 
 for m in PAYLOADS:                            # gravity stiffness / joint stiffness
     A, B = p.with_(m_P=m).gravity_coeffs
@@ -111,7 +111,7 @@ for q2 in [0, 90]:                            # shoulder angle: only acts throug
     fig = plots.lines(df_q1, "q1_deg", ["f1", "f2"], by="m_P",
                       ylabel=FREQ, title=T(f"$q_2$ = {q2}°"), size=size("half"), **legend_kw())
     fig.axes[0].set_ylim(bottom=0)
-    save_png(fig, f"F1b_frequencies_vs_shoulder_angle_q2_{q2}", df_q1)
+    save_png(fig, f"frequencies_vs_shoulder_angle_q2_{q2}", df_q1)
 
 
 # =============================================================================
@@ -125,7 +125,7 @@ def add_stiffness_sensitivities(df):
     return df
 
 
-# F2a / F2b: f1, f2 vs k1, then vs k2 (other stiffness nominal), 3 poses, 16 kg, log-log
+# f1, f2 vs k1, then vs k2 (other stiffness nominal), 3 poses, 16 kg, log-log
 for joint in (1, 2):
     df_k = sweep(p, q2=POSES, m_P=M_LOAD, **{f"k{joint}": RATIOS * K_NOM})
     df_k[f"k{joint}_ratio"] = df_k[f"k{joint}"] / K_NOM
@@ -133,12 +133,12 @@ for joint in (1, 2):
                       ylabel=FREQ, title=T(f"$m_P$ = {M_LOAD} kg"), size=size("half"), **legend_kw())
     fig.axes[0].set_yscale("log")
     fig.axes[0].axvline(1.0, color="0.4", lw=0.8, ls=":")       # set A
-    save_png(fig, f"F2{'ab'[joint - 1]}_frequencies_vs_k{joint}", df_k)
+    save_png(fig, f"frequencies_vs_k{joint}", df_k)
 
-# F2c / F2d: shoulder sensitivity of mode 1 and mode 2 vs q2, 5 payloads (sweep of Q1)
+# Shoulder sensitivity of mode 1 and mode 2 vs q2, 5 payloads (sweep of Q1)
 df_S = add_stiffness_sensitivities(df_q2)
-for col, mode, name in [("S11", 1, "F2c_sensitivity_mode1_vs_elbow_angle"),
-                        ("S21", 2, "F2d_sensitivity_mode2_vs_elbow_angle")]:
+for col, mode, name in [("S11", 1, "stiffness_sensitivity_mode1_vs_elbow_angle"),
+                        ("S21", 2, "stiffness_sensitivity_mode2_vs_elbow_angle")]:
     fig = plots.lines(df_S, "q2_deg", col, by="m_P",
                       ylabel=fr"shoulder sensitivity $S_{{{mode},1}}$ [-]",
                       title=T(fr"mode {mode}: % change of $f_{mode}$ per % change of $k_1$"),
@@ -154,9 +154,9 @@ save_table(extract.pivot_table(index="q2_deg", columns="m_P", values=["S11", "S2
 # T2: same ratio k1 = k2, different levels (1e3 ... 1e6 N m/rad)
 df_lvl = add_stiffness_sensitivities(sweep(p, q2=POSES, m_P=M_LOAD, stiffness_factor=[0.1, 1, 10, 100]))
 save_table(df_lvl.pivot_table(index="k1", columns="q2_deg", values="S11").round(3),
-           "T2_sensitivity_vs_stiffness_level")
+           "table_sensitivity_vs_stiffness_level")
 
-# F2e: same level, different ratios k1/k2 (k2 = k_nom)
+# Same level, different ratios k1/k2 (k2 = k_nom)
 df_rat = add_stiffness_sensitivities(sweep(p, q2=Q2, m_P=M_LOAD, k1=[r * K_NOM for r in (0.3, 1, 3)]))
 df_rat["k1_over_k2"] = df_rat["k1"] / df_rat["k2"]
 fig = plots.lines(df_rat, "q2_deg", "S11", by="k1_over_k2",
@@ -165,9 +165,9 @@ fig = plots.lines(df_rat, "q2_deg", "S11", by="k1_over_k2",
                   size=size("full"), compact=PAPER)
 fig.axes[0].set_ylim(-0.02, 0.52)
 fig.axes[0].axhline(0.25, color="0.4", lw=0.8, ls=":")
-save_png(fig, "F2e_sensitivity_vs_elbow_angle_stiffness_ratio", df_rat)
+save_png(fig, "stiffness_sensitivity_vs_elbow_angle_stiffness_ratio", df_rat)
 save_table(df_rat[df_rat["q2_deg"].isin(POSES)].pivot_table(
-    index="k1_over_k2", columns="q2_deg", values="S11").round(3), "T2_sensitivity_vs_stiffness_ratio")
+    index="k1_over_k2", columns="q2_deg", values="S11").round(3), "table_sensitivity_vs_stiffness_ratio")
 
 
 # =============================================================================
@@ -184,7 +184,7 @@ def scale_one_link(arm, link, factor):
     return arm.with_(m2=factor * arm.m2, Ic2=factor * arm.Ic2)
 
 
-# F3a: both links lighter, f1 / f1_nom vs mass factor, one figure per pose
+# Both links lighter, f1 / f1_nom vs mass factor, one figure per pose
 df3a = sweep(p, q2=POSES, m_P=PAYLOADS, mass_factor=np.linspace(0.2, 1.0, 81))
 df3a["f1_rel"] = relative_to(df3a, "f1", {"mass_factor": 1.0}, by=["q2_deg", "m_P"])
 for q2 in POSES:
@@ -192,9 +192,9 @@ for q2 in POSES:
     fig = plots.lines(sub, "mass_factor", "f1_rel", by="m_P",
                       ylabel=r"$f_1/f_{1,\mathrm{nom}}$ [-]", title=T(fr"$q_2 = {q2}^\circ$"),
                       size=size("half"), **legend_kw())
-    save_png(fig, f"F3a_f1_vs_link_mass_factor_q2_{q2}", sub)
+    save_png(fig, f"f1_vs_link_mass_factor_q2_{q2}", sub)
 
-# F3b: mass sensitivity S_m = -kin/2 of each body vs q2, one figure per body and mode
+# Mass sensitivity S_m = -kin/2 of each body vs q2, one figure per body and mode
 df3b = df_q2.copy()
 for b, name in BODIES.items():
     for r in (1, 2):
@@ -206,7 +206,7 @@ for b, name in BODIES.items():
                           title=T(f"% change of $f_{r}$ per % change of the {name} mass"),
                           size=size("half"), **legend_kw())
         fig.axes[0].set_ylim(-0.52, 0.02)
-        save_png(fig, f"F3b_mass_sensitivity_{b}_mode{r}_vs_elbow_angle", df3b)
+        save_png(fig, f"mass_sensitivity_{b}_mode{r}_vs_elbow_angle", df3b)
 
 # T3: -20 % on link 1 only, link 2 only, both -> change of f1 [%]; finite-difference check
 rows = []
@@ -225,7 +225,7 @@ for m_P in PAYLOADS:
             row[f"Sm_link{link}_fd"] = np.log(f_h / nom.f1) / np.log(1.0001)
             row[f"Sm_link{link}_kin"] = -0.5 * nom[f"kin_link{link}_1"]
         rows.append(row)
-save_table(pd.DataFrame(rows).round(4), "T3_link_mass_minus20pct")
+save_table(pd.DataFrame(rows).round(4), "table_link_mass_minus20pct")
 
 
 # =============================================================================
@@ -269,10 +269,10 @@ def plot_peaks(df, x, title, logx=False):
                        title=T(title), size=size("half"), ylabels=["mode 1", "mode 2"], **legend_kw())
 
 
-# F4a / F4b: what an FRF looks like, and the quick effect of k1 and of the link mass
+# What an FRF looks like, and the quick effect of k1 and of the link mass
 examples = {
-    "F4a_frf_vs_k1": ("k1_ratio", {r: p.with_(m_P=M_LOAD, k1=r * K_NOM) for r in (0.5, 1.0, 2.0)}),
-    "F4b_frf_vs_link_mass": ("mass_factor", {m: scale_links(p.with_(m_P=M_LOAD), m) for m in (0.5, 1.0)}),
+    "frf_vs_k1": ("k1_ratio", {r: p.with_(m_P=M_LOAD, k1=r * K_NOM) for r in (0.5, 1.0, 2.0)}),
+    "frf_vs_link_mass": ("mass_factor", {m: scale_links(p.with_(m_P=M_LOAD), m) for m in (0.5, 1.0)}),
 }
 for name, (col, arms) in examples.items():
     df_frf = pd.concat([pd.DataFrame({"f_Hz": FREQS, "amp_mm_per_N": 1e3 * frf_worst(np.radians([0, 90]), arm), col: v})
@@ -284,7 +284,7 @@ for name, (col, arms) in examples.items():
     fig.axes[0].set_yscale("log")
     save_png(fig, name, df_frf)
 
-# F4c / F4d: peak heights vs k1, then vs k2 (other stiffness nominal), 3 poses, 0 and 16 kg
+# Peak heights vs k1, then vs k2 (other stiffness nominal), 3 poses, 0 and 16 kg
 for m_P in (0, M_LOAD):
     for joint in (1, 2):
         df_k = sweep(p, q2=POSES, m_P=m_P, extra=peak_columns, **{f"k{joint}": RATIOS * K_NOM})
@@ -292,29 +292,30 @@ for m_P in (0, M_LOAD):
         fig = plot_peaks(df_k, f"k{joint}_ratio", fr"$m_P$ = {m_P} kg, $\zeta$ = {ZETA:.0%}", logx=True)
         fig.axes[0].set_yscale("log")
         fig.axes[0].axvline(1.0, color="0.4", lw=0.8, ls=":")   # set A
-        save_png(fig, f"F4{'cd'[joint - 1]}_peak_vs_k{joint}_mP{m_P}", df_k)
+        save_png(fig, f"frf_peak_vs_k{joint}_mP{m_P}", df_k)
         print(f"\nk{joint}, {m_P} kg: max |f_peak - f_n| = "
               f"{np.nanmax(np.abs(df_k['f_peak1'] - df_k['f1'])):.3f} Hz (mode 1), "
               f"{np.nanmax(np.abs(df_k['f_peak2'] - df_k['f2'])):.3f} Hz (mode 2); missing peaks: "
               f"{df_k['h_peak1'].isna().sum()} (mode 1), {df_k['h_peak2'].isna().sum()} (mode 2)")
 
-# F4e: peak heights vs link mass factor (both links), 3 poses, 0 and 16 kg
+# Peak heights vs link mass factor (both links), 3 poses, 0 and 16 kg
 df_m = sweep(p, q2=POSES, m_P=[0, M_LOAD], mass_factor=np.linspace(0.2, 1.0, 41), extra=peak_columns)
 for m_P in (0, M_LOAD):
     sub = df_m[df_m["m_P"] == m_P]
     fig = plot_peaks(sub, "mass_factor", fr"$m_P$ = {m_P} kg, joint stiffness constant, $\zeta$ = {ZETA:.0%}")
     fig.axes[0].set_ylim(bottom=0)                              # a constant must look constant
-    save_png(fig, f"F4e_peak_vs_link_mass_mP{m_P}", sub)
+    save_png(fig, f"frf_peak_vs_link_mass_mP{m_P}", sub)
 save_table(df_m.groupby(["m_P", "q2_deg"])["h_peak1"]
-           .agg(lambda h: (h.max() - h.min()) / h.mean()).round(4), "T4_peak1_variation_with_link_mass")
+           .agg(lambda h: (h.max() - h.min()) / h.mean()).round(4), "table_peak1_variation_with_link_mass")
 
-# F4f: peak heights vs payload, 3 poses
+# Peak heights vs payload, 3 poses
 df_p = sweep(p, q2=POSES, m_P=np.linspace(0, 16, 17), extra=peak_columns)
 fig = plot_peaks(df_p, "m_P", fr"set A, $\zeta$ = {ZETA:.0%}")
 fig.axes[0].set_ylim(bottom=0)
-save_png(fig, "F4f_peak_vs_payload", df_p)
+save_png(fig, "frf_peak_vs_payload", df_p)
 
-# F4g: which joint matters for the amplitude, over the whole workspace (counterpart of F2c).
+# Which joint matters for the amplitude, over the whole workspace (counterpart of the
+# shoulder sensitivity of the frequencies above).
 # S^h_1 = -d ln h_max / d ln k1: % increase of the highest peak per % decrease of the shoulder
 # stiffness (finite difference, k1 x 1.01). For g = 0, S^h_1 + S^h_2 = 1 (uniform scaling:
 # h ~ 1/k), so the elbow sensitivity is 1 - S^h_1. Dashed: share of the shoulder in the static
@@ -343,9 +344,9 @@ ax.plot(Q2, AC2 / (AC2 + p.l2**2), "k--", lw=1.2)               # keeps the lege
 if not PAPER:                                                   # in the report: in the caption
     ax.text(0, -0.6, "dashed: shoulder share of the\nstatic compliance (lever arms)", ha="center", fontsize=8)
 ax.axhline(0.5, color="0.4", lw=0.8, ls=":")                    # above: shoulder dominates
-save_png(fig, "F4g_peak_sensitivity_shoulder_vs_elbow_angle", df_S4)
+save_png(fig, "frf_peak_sensitivity_shoulder_vs_elbow_angle", df_S4)
 extract = df_S4[df_S4["q2_deg"].isin([0, 90, 120, 150, 180])]
 save_table(extract.pivot_table(index="q2_deg", columns="m_P", values="Sh1").round(3),
-           "T4_peak_sensitivity_shoulder")
+           "table_peak_sensitivity_shoulder")
 
 print(f"\nDone: figures in {FIG_DIR}/, tables and data in results/")

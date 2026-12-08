@@ -154,7 +154,7 @@ def test_T13_stiffness_map_and_log_lines():
 
 # --- Report figures (size, legend, compact, paper style) ---------------------------------
 
-def test_T10_lines_report_size(df_q2):
+def test_T14_lines_report_size(df_q2):
     """ size="half" / "full" give the printed sizes of plots.SIZES; unknown size -> ValueError """
     for kind in ("half", "full"):
         fig = plots.lines(df_q2, "q2_deg", "f1", by="m_P", size=kind)
@@ -163,7 +163,7 @@ def test_T10_lines_report_size(df_q2):
         plots.lines(df_q2, "q2_deg", "f1", size="poster")
 
 
-def test_T11_lines_compact_legend_on_top(df_q2):
+def test_T15_lines_compact_legend_on_top(df_q2):
     """ compact: legend title = label of `by`, entries = its values, then the y columns;
     legend="top" puts it above the axes; legend="none" draws none """
     fig = plots.lines(df_q2, "q2_deg", ["f1", "f2"], by="m_P", size="half",
@@ -178,7 +178,7 @@ def test_T11_lines_compact_legend_on_top(df_q2):
         plots.lines(df_q2, "q2_deg", "f1", by="m_P", legend="left")
 
 
-def test_T12_lines_default_unchanged(df_q2):
+def test_T16_lines_default_unchanged(df_q2):
     """ Without the new options: screen size 6.4 x 4.2 and long legend entries, as before """
     fig = plots.lines(df_q2, "q2_deg", ["f1", "f2"], by="m_P")
     assert np.allclose(fig.get_size_inches(), (6.4, 4.2))
@@ -186,7 +186,7 @@ def test_T12_lines_default_unchanged(df_q2):
     assert texts[0] == plots._value_text("m_P", 0)
 
 
-def test_T13_use_style_paper_and_back():
+def test_T17_use_style_paper_and_back():
     """ paper: 9 pt text, 1.2 pt lines; screen restores 10 pt, 2 pt; unknown context -> ValueError """
     plots.use_style("paper")
     assert plt.rcParams["font.size"] == 9 and plt.rcParams["lines.linewidth"] == 1.2
@@ -196,7 +196,7 @@ def test_T13_use_style_paper_and_back():
         plots.use_style("print")
 
 
-def test_T14_validity_report_size():
+def test_T18_validity_report_size():
     """ validity accepts the same size and legend options as lines """
     df = pd.DataFrame({"amp": [1e-3, 1e-2, 1e-1] * 2, "err": [1e-6, 1e-5, 1e-3] * 2,
                        "case": ["A"] * 3 + ["B"] * 3})

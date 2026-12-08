@@ -1,5 +1,5 @@
 """Physical parameters of the N1 arm: first module of the chain
-params -> model -> modal -> simulate -> sweeps -> plots.
+params -> model -> modal -> sweeps -> plots (simulate beside it, see __init__.py).
 
 `ArmParams` describes one arm (geometry, masses, joint stiffness and damping, gravity) as a
 frozen and validated dataclass; every other module takes it as argument `p`. It also lumps the
@@ -44,7 +44,7 @@ class ArmParams:
 
     # Lumped masses [kg] and their own inertias [kg m^2]
     m_B : float = 0.0 # elbow actuator (motor + gearbox), carried by link 1 at B
-    I_B : float = 0.0 # inertia of the elbow actuator [CHECK: about its own axis at B?]
+    I_B : float = 0.0 # inertia of the elbow actuator about its own centre at B
     m_C : float = 0.0 # wrist actuators / tool, carried by link 2 at C
     I_C : float = 0.0 # inertia of the wrist about C
     m_P : float = 0.0 # point payload at C

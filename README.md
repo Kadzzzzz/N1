@@ -10,9 +10,13 @@ Arm* (IRM, TU Darmstadt, SureROB).
 <p align="center"><img src="figures/n1_schematic.png" alt="N1 system: two rigid links, elastic joints A and B, payload at C" width="520"></p>
 
 q = link-side joint angles, θ = motor angles (link side), k, d = joint stiffness and damping,
-m_P = payload at the TCP C. The model (assumptions, equations) and worked examples are in the
-notebook [`N1_tutorial.ipynb`](N1_tutorial.ipynb); this README explains how to install the code and
-where things are.
+m_P = payload at the TCP C. Three documents, to read in this order:
+
+1. this README: how to install the code and where things are;
+2. [`Theory_manual.pdf`](Theory_manual.pdf): assumptions, equations and their derivations, with
+   the function that implements each one;
+3. [`N1_tutorial.ipynb`](N1_tutorial.ipynb): how to use, check and modify the code, with
+   exercises (including how to add a controller).
 
 ## Installation and usage
 
@@ -30,8 +34,10 @@ pytest                           # all tests must pass
 
 Then open one of the notebooks:
 
-- [`N1_tutorial.ipynb`](N1_tutorial.ipynb): model documentation and tutorial, exercises solved.
-- [`N1_tutorial_exercises.ipynb`](N1_tutorial_exercises.ipynb): same notebook, exercises left empty.
+- [`N1_tutorial.ipynb`](N1_tutorial.ipynb): how to use and modify the code, exercises solved.
+- [`N1_tutorial_exercises.ipynb`](N1_tutorial_exercises.ipynb): same notebook, solution cells empty.
+  Do not edit it by hand: it is generated from the tutorial by `python tools/make_exercises.py`
+  (code cells tagged `solution` are emptied).
 
 Minimal example: write it in a file at the repository root (e.g. `example.py`) and run
 `python example.py`.
@@ -54,8 +60,10 @@ plt.show()
 N1/
 ├── n1/                          the package: params, model, modal, simulate, sweeps, plots
 ├── tests/                       pytest, one file per module
-├── N1_tutorial.ipynb            documentation and tutorial (solved)
-├── N1_tutorial_exercises.ipynb  same, exercises left empty
+├── Theory_manual.pdf            assumptions, equations, derivations
+├── N1_tutorial.ipynb            how to use and modify the code (solved)
+├── N1_tutorial_exercises.ipynb  same, solution cells empty (generated)
+├── tools/make_exercises.py      writes the exercise notebook from the tutorial
 ├── main.py                      figures and tables of the report
 ├── verification.py              validity of the linear model against the non-linear one
 ├── figures/                     figures of the report, written by main.py (tracked)
@@ -183,7 +191,9 @@ Figures built from the tables only, never from a model object.
 
 **For control:** the motors enter through a function `motors(t) → (θ, θ')` passed to `model.rhs` and
 `simulate.simulate`. It depends on time only, so the model is open loop. `model.constant_motors`,
-`simulate.joint_profile` and `simulate.motor_command` are the existing motor laws.
+`simulate.joint_profile` and `simulate.motor_command` are the existing motor laws. A controller
+that computes the motor angles from the state can be added without changing the package, by
+wrapping `model.rhs` (tutorial, section 8; Theory manual §14).
 
 **Data contract with N2:** the column names written by `evaluate` (`q1_deg`, `f1`, `f2`, energy
 shares, `C_max`, ...; full list in its docstring) are what `plots.py` reads. N2 must export the same
